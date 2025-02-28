@@ -4,6 +4,10 @@ This guide demonstrates how to convert various MMPose models to ONNX format.
 
 Reference: [MMDeploy Documentation](https://mmdeploy.readthedocs.io/en/latest/02-how-to-run/convert_model.html)
 
+For dataset, refer to:
+[COCO-WholeBody](https://github.com/jin-s13/COCO-WholeBody/tree/master)
+[Freihand](https://lmb.informatik.uni-freiburg.de/resources/datasets/FreihandDataset.en.html)
+
 ## Converting Models
 
 ### 1. RTMPose SimCC Model
