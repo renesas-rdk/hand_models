@@ -1,0 +1,56 @@
+# ONNX Model Optimization Guide
+
+## Model Simplification Tool
+```bash
+pip install onnxsim
+python -m onnxsim sample.onnx sample_simplified.onnx
+```
+
+## RTMPose SimCC Model Analysis
+
+### Operator Comparison
+
+| Operator          | Original Model | Simplified Model |
+|-------------------|----------------|------------------|
+| Add               | 12             | 12               |
+| Clip              | 2              | 2                |
+| Concat            | 6              | 6                |
+| Constant          | 141            | 141              |
+| Conv              | 62             | 62               |
+| Div               | 3              | 3                |
+| GlobalAveragePool | 4              | 4                |
+| HardSigmoid       | 4              | 4                |
+| MatMul            | 7              | 7                |
+| MaxPool           | 3              | 3                |
+| Mul               | 70             | 70               |
+| ReduceL2          | 2              | 2                |
+| Relu              | 1              | 1                |
+| Reshape           | 1              | 1                |
+| Shape             | 1              | 1                |
+| Sigmoid           | 58             | 58               |
+| Slice             | 1              | 1                |
+| Split             | 2              | 2                |
+| Squeeze           | 2              | 2                |
+| Transpose         | 1              | 1                |
+| Unsqueeze         | 1              | 1                |
+| Model Size        | 52.6MiB        | 52.6MiB          |
+
+### DRP Compatibility Notes
+- **v1.02**: Unsupported operators - HardSigmoid, ReduceL2, Shape, Split
+- **v1.03**: Unsupported operators - HardSigmoid, ReduceL2, Shape
+
+## HRNetV2 Model Analysis
+
+### Operator Comparison
+
+| Operator    | Original Model | Simplified Model |
+|-------------|----------------|------------------|
+| Add         | 196            | 170              |
+| Concat      | 5              | 1                |
+| Constant    | 622            | 622              |
+| Conv        | 307            | 307              |
+| Relu        | 269            | 269              |
+| Resize      | 35             | 35               |
+| Shape       | 4              | 0                |
+| Slice       | 4              | 0                |
+| Model Size  | 36.9MiB        | 37.0MiB          |
