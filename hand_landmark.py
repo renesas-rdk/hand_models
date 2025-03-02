@@ -1,0 +1,120 @@
+import cv2
+import numpy as np
+import onnxruntime as ort
+import mediapipe as mp
+
+# Initialize MediaPipe Hands
+mp_hands = mp.solutions.hands
+hands = mp_hands.Hands(
+    static_image_mode=False,
+    max_num_hands=1,
+    min_detection_confidence=0.5,
+    min_tracking_confidence=0.5
+)
+
+# Keypoint connections and colors
+BONE_CONNECTIONS = [
+    (0, 1), (1, 2), (2, 3), (3, 4),  # Thumb
+    (0, 5), (5, 6), (6, 7), (7, 8),  # Index finger
+    (0, 9), (9, 10), (10, 11), (11, 12),  # Middle finger
+    (0, 13), (13, 14), (14, 15), (15, 16),  # Ring finger
+    (0, 17), (17, 18), (18, 19), (19, 20)  # Little finger
+]
+
+KEYPOINT_COLORS = [
+    (255, 0, 0), (255, 165, 0), (255, 255, 0), (0, 255, 0), (0, 255, 255),
+    (0, 165, 255), (0, 0, 255), (128, 0, 128), (255, 20, 147), (75, 0, 130),
+    (123, 104, 238), (0, 191, 255), (64, 224, 208), (127, 255, 0), (173, 216, 230),
+    (238, 130, 238), (255, 182, 193), (210, 105, 30), (70, 130, 180), (192, 192, 192), (220, 20, 60)
+]
+
+# Load ONNX model
+onnx_model_path = "hand_landmark.onnx"
+session = ort.InferenceSession(onnx_model_path, providers=['CPUExecutionProvider'])
+
+def detect_hand(frame):
+    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    results = hands.process(frame_rgb)
+
+    if results.multi_hand_landmarks:
+        h, w, _ = frame.shape
+        landmarks = results.multi_hand_landmarks[0].landmark
+        x_coords = [lm.x * w for lm in landmarks]
+        y_coords = [lm.y * h for lm in landmarks]
+
+        padding = 30
+        x_min = max(0, int(min(x_coords)) - padding)
+        y_min = max(0, int(min(y_coords)) - padding)
+        x_max = min(w, int(max(x_coords)) + padding)
+        y_max = min(h, int(max(y_coords)) + padding)
+
+        return (x_min, y_min, x_max, y_max)
+    return None
+
+def preprocess(frame, bbox):
+    x_min, y_min, x_max, y_max = bbox
+    hand_roi = frame[y_min:y_max, x_min:x_max]
+
+    cropped_image = cv2.resize(hand_roi, (224, 224))
+    frame_rgb = cv2.cvtColor(cropped_image, cv2.COLOR_BGR2RGB)
+
+    input_data = frame_rgb.astype(np.float32) / 255.0
+    input_data = np.transpose(input_data, (2, 0, 1))
+    input_data = np.expand_dims(input_data, axis=0)
+    return input_data
+
+def draw_landmarks(frame, landmarks, bbox):
+    # Draw bounding box
+    cv2.rectangle(frame, (bbox[0], bbox[1]), (bbox[2], bbox[3]), (0, 255, 0), 2)
+
+    # Convert landmarks to coordinate pairs
+    keypoints = []
+    for i in range(21):
+        x, y = landmarks[i * 3], landmarks[i * 3 + 1]
+        if x > 1 or y > 1:
+            x = x / 224.0
+            y = y / 224.0
+        x = int(x * (bbox[2] - bbox[0]) + bbox[0])
+        y = int(y * (bbox[3] - bbox[1]) + bbox[1])
+        keypoints.append((x, y))
+
+    # Draw skeleton connections
+    for connection in BONE_CONNECTIONS:
+        pt1 = keypoints[connection[0]]
+        pt2 = keypoints[connection[1]]
+        cv2.line(frame, pt1, pt2, (255, 255, 255), 1)
+
+    # Draw keypoints
+    for idx, (x, y) in enumerate(keypoints):
+        color = KEYPOINT_COLORS[idx % len(KEYPOINT_COLORS)]
+        cv2.circle(frame, (x, y), 3, color, -1)
+
+def main():
+    cap = cv2.VideoCapture(1)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+
+    while cap.isOpened():
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        bbox = detect_hand(frame)
+        if bbox is not None:
+            input_data = preprocess(frame, bbox)
+            outputs = session.run(None, {"input_1": input_data})
+            landmarks = outputs[0].flatten()
+
+            if np.any(landmarks):
+                draw_landmarks(frame, landmarks, bbox)
+
+        cv2.imshow("Hand Landmark Detection", frame)
+        if cv2.waitKey(1) & 0xFF == ord('q'):
+            break
+
+    cap.release()
+    cv2.destroyAllWindows()
+    hands.close()
+
+if __name__ == "__main__":
+    main()
