@@ -52,11 +52,35 @@ def detect_hand(frame):
         return (x_min, y_min, x_max, y_max)
     return None
 
+# Preserve aspect ratio by adding padding
+def resize_preserve_aspect_ratio(image, target_size):
+    height, width = image.shape[:2]
+    ratio = min(target_size[0] / width, target_size[1] / height)
+
+    # Calculate new dimensions
+    new_width = int(width * ratio)
+    new_height = int(height * ratio)
+
+    # Resize while preserving aspect ratio
+    resized = cv2.resize(image, (new_width, new_height))
+
+    # Create blank canvas of target size
+    new_image = np.zeros((target_size[1], target_size[0], 3), dtype=np.uint8)
+
+    # Calculate offset to center the image
+    x_offset = (target_size[0] - new_width) // 2
+    y_offset = (target_size[1] - new_height) // 2
+
+    # Place the resized image on the canvas
+    new_image[y_offset:y_offset+new_height, x_offset:x_offset+new_width] = resized
+
+    return new_image
+
 def preprocess(frame, bbox):
     x_min, y_min, x_max, y_max = bbox
     hand_roi = frame[y_min:y_max, x_min:x_max]
 
-    cropped_image = cv2.resize(hand_roi, (224, 224))
+    cropped_image = resize_preserve_aspect_ratio(hand_roi, (224, 224))
     frame_rgb = cv2.cvtColor(cropped_image, cv2.COLOR_BGR2RGB)
 
     input_data = frame_rgb.astype(np.float32) / 255.0
