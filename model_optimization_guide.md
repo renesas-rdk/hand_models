@@ -5,6 +5,21 @@
 pip install onnxsim
 python -m onnxsim sample.onnx sample_simplified.onnx
 ```
+## MediaPipe Hand Landmark Full
+
+### Operator Comparison
+
+| Operator          | Original Model | Simplified Model |
+|-------------------|----------------|------------------|
+| Add               | 9              | 9                |
+| Clip              | 32             | 32               |
+| Constant          | 104            | 104              |
+| Conv              | 47             | 47               |
+| Gemm              | 4              | 4                |
+| GlobalAveragePool | 1              | 1                |
+| Sigmoid           | 2              | 2                |
+| Squeeze           | 1              | 1                |
+| Model Size        | 10.4MiB        | 10.4MiB          |
 
 ## RTMPose SimCC Model Analysis
 

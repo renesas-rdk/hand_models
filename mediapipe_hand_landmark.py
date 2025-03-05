@@ -29,7 +29,8 @@ KEYPOINT_COLORS = [
 ]
 
 # Load ONNX model
-onnx_model_path = "hand_landmark.onnx"
+onnx_model_path = "hand_landmark_full.onnx"
+#onnx_model_path = "hand_landmark_lite.onnx"
 session = ort.InferenceSession(onnx_model_path, providers=['CPUExecutionProvider'])
 
 def detect_hand(frame):
