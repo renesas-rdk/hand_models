@@ -94,13 +94,36 @@ def draw_landmarks(frame, landmarks, bbox):
 
     # Convert landmarks to coordinate pairs
     keypoints = []
+    bbox_width = bbox[2] - bbox[0]
+    bbox_height = bbox[3] - bbox[1]
+
+    # Calculate the scaling factors based on aspect ratio preservation
+    # Same calculation as in resize_preserve_aspect_ratio
+    roi_ratio = min(224 / bbox_width, 224 / bbox_height)
+    scaled_width = int(bbox_width * roi_ratio)
+    scaled_height = int(bbox_height * roi_ratio)
+
+    # Calculate offsets from centering the image on the 224x224 canvas
+    x_offset = (224 - scaled_width) // 2
+    y_offset = (224 - scaled_height) // 2
+
     for i in range(21):
         x, y = landmarks[i * 3], landmarks[i * 3 + 1]
+
+        # Handle both normalized and pixel coordinate models
         if x > 1 or y > 1:
-            x = x / 224.0
-            y = y / 224.0
-        x = int(x * (bbox[2] - bbox[0]) + bbox[0])
-        y = int(y * (bbox[3] - bbox[1]) + bbox[1])
+            # If coordinates are in pixel space (0-224)
+            # First adjust for the padding offsets
+            x = max(0, x - x_offset)
+            y = max(0, y - y_offset)
+
+            # Then scale back to the original ROI dimensions
+            x = x / scaled_width if scaled_width > 0 else 0
+            y = y / scaled_height if scaled_height > 0 else 0
+
+        # Map normalized coordinates back to original frame
+        x = int(x * bbox_width + bbox[0])
+        y = int(y * bbox_height + bbox[1])
         keypoints.append((x, y))
 
     # Draw skeleton connections
