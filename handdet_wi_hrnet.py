@@ -14,12 +14,9 @@ hands = mp_hands.Hands(
 )
 
 # Configure model path and input size
-#MODEL_PATH = "hrnetv2_rhd2d.onnx"
 #MODEL_PATH = "hrnetv2_onehand10k.onnx"
 MODEL_PATH = "hrnetv2_onehand10k_simplified.onnx"
 #MODEL_PATH = "hrnetv2_onehand10k_int.onnx"
-#MODEL_PATH = "resnet.onnx"
-#MODEL_PATH = "hourglass.onnx"
 
 # Load ONNX model
 session = ort.InferenceSession(MODEL_PATH)

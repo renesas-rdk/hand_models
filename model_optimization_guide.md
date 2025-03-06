@@ -69,19 +69,3 @@ python -m onnxsim sample.onnx sample_simplified.onnx
 | Shape       | 4              | 0                |
 | Slice       | 4              | 0                |
 | Model Size  | 36.9MiB        | 37.0MiB          |
-
-## Direct Regression Model (hand_landmark_full.onnx from tflite)
-
-### Operator Comparison
-
-| Operator    | Original Model | Simplified Model |
-|-------------|---------------|------------------|
-| Add         | 9             | 9                |
-| Clip        | 33            | 33               |
-| Constant    | 107           | 107              |
-| Conv        | 49            | 49               |
-| Gemm        | 3             | 3                |
-| Reshape     | 1             | 1                |
-| Sigmoid     | 2             | 2                |
-| Transpose   | 1             | 1                |
-| Model Size  | 3.7MiB        | 3.7MiB           |
