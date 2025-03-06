@@ -70,7 +70,7 @@ python -m onnxsim sample.onnx sample_simplified.onnx
 | Slice       | 4              | 0                |
 | Model Size  | 36.9MiB        | 37.0MiB          |
 
-## Direct Regression Model (hand_landmark.onnx from tflite)
+## Direct Regression Model (hand_landmark_full.onnx from tflite)
 
 ### Operator Comparison
 
