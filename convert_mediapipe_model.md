@@ -36,10 +36,12 @@ pip install numpy==1.26.4
 
 ```bash
 python -m tf2onnx.convert --tflite hand_landmark_full.tflite --opset 12 --output hand_landmark_full.onnx --inputs-as-nchw input_1
+python -m tf2onnx.convert --tflite palm_detection_full.tflite --opset 12 --output palm_detection_full.onnx --inputs-as-nchw input_1
 ```
 
 * For the lite version, use:
 
 ```bash
 python -m tf2onnx.convert --tflite hand_landmark_lite.tflite --opset 12 --output hand_landmark_lite.onnx --inputs-as-nchw input_1
+python -m tf2onnx.convert --tflite palm_detection_lite.tflite --opset 12 --output palm_detection_lite.onnx --inputs-as-nchw input_1
 ```

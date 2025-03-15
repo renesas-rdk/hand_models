@@ -21,6 +21,24 @@ python -m onnxsim sample.onnx sample_simplified.onnx
 | Squeeze           | 1              | 1                |
 | Model Size        | 10.4MiB        | 10.4MiB          |
 
+## MediaPipe Palm Detection Full
+
+### Operator Comparison
+
+| Operator    | Original Model | Simplified Model |
+|-------------|----------------|------------------|
+| Add         | 30             | 30               |
+| Concat      | 2              | 2                |
+| Constant    | 140            | 140              |
+| Conv        | 63             | 63               |
+| MaxPool     | 4              | 4                |
+| PRelu       | 31             | 31               |
+| Pad         | 3              | 3                |
+| Reshape     | 4              | 4                |
+| Resize      | 2              | 2                |
+| Transpose   | 4              | 4                |
+| Model Size  | 4.4MiB         | 4.4MiB           |
+
 ## RTMPose SimCC Model Analysis
 
 ### Operator Comparison
