@@ -3,10 +3,13 @@
 This guide documents the process for converting MediaPipe hand landmark detection models from TFLite to ONNX format for compatibility with DRP-AI.
 
 ## 1. Download Models
+* Refernence: [MediaPipe Models List](https://github.com/google-ai-edge/mediapipe/blob/master/setup.py)
 
 * [MediaPipe Hand Landmarker Models Documentation](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker#models)
 * [Hand Landmark Full Model](https://storage.googleapis.com/mediapipe-assets/hand_landmark_full.tflite)
 * [Hand Landmark Lite Model](https://storage.googleapis.com/mediapipe-assets/hand_landmark_lite.tflite)
+* [Palm Detection Full Model](https://storage.googleapis.com/mediapipe-assets/palm_detection_full.tflite)
+* [Palm Detection Lite Model](https://storage.googleapis.com/mediapipe-assets/palm_detection_lite.tflite)
 
 ## 2. Set Up Conversion Environment
 
