@@ -1,7 +1,11 @@
+import os
 import cv2
 import numpy as np
 import onnxruntime as ort
 import mediapipe as mp
+
+# Change directory to the current file directory
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
 # Initialize MediaPipe Hands
 mp_hands = mp.solutions.hands

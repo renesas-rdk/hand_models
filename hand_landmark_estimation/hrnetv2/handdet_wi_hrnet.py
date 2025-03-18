@@ -1,8 +1,12 @@
+import os
 import onnxruntime as ort
 import numpy as np
 import cv2
 import matplotlib.pyplot as plt
 import mediapipe as mp
+
+# Change directory to the current file directory
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
 # Initialize MediaPipe Hands
 mp_hands = mp.solutions.hands
