@@ -179,7 +179,7 @@ def main():
     import argparse
 
     parser = argparse.ArgumentParser(description="RTMDet Nano Hand Detector Demo")
-    parser.add_argument("--model", type=str, default="rtmdet_nano.onnx", help="Path to RTMDet nano ONNX model")
+    parser.add_argument("--model", type=str, default="rtmdet_nano_simplified.onnx", help="Path to RTMDet nano ONNX model")
     parser.add_argument("--image", type=str, help="Path to input image")
     parser.add_argument("--camera-id", type=int, default=1, help="Camera device ID (default: 0)")
     parser.add_argument("--conf", type=float, default=0.4, help="Confidence threshold")
