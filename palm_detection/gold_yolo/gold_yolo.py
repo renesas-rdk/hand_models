@@ -4,90 +4,274 @@ import numpy as np
 import onnxruntime
 
 class HandDetector:
+    """
+    Hand detection using Gold-YOLO model with ONNX Runtime.
+
+    This detector processes images to locate hand positions and returns
+    bounding boxes with confidence scores.
+    """
+
     def __init__(self, model_path="gold_yolo_n_hand_0303_0.4172_1x3x480x640.onnx"):
+        """
+        Initialize the hand detector with the specified model.
+
+        Args:
+            model_path (str): Path to the ONNX model file
+        """
         self.input_size = (640, 480)  # width, height
-        self.session = onnxruntime.InferenceSession(model_path,
-                                                   providers=['CUDAExecutionProvider',
-                                                            'CPUExecutionProvider'])
-        self.conf_threshold = 0.5
-        self.iou_threshold = 0.5
 
-    def preprocess(self, img):
-        # Resize and normalize image
-        img = cv2.resize(img, self.input_size)
-        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        img = img.astype(np.float32) / 255.0
-        img = np.transpose(img, (2, 0, 1))
-        img = np.expand_dims(img, axis=0)
-        return img
+        # Load ONNX model
+        self.session = onnxruntime.InferenceSession(
+            model_path,
+            providers=['CUDAExecutionProvider', 'CPUExecutionProvider']
+        )
 
-    def postprocess(self, outputs, original_shape):
-        # Get predictions
-        predictions = outputs[0]
+        # Extract model input/output information
+        self.input_name = self.session.get_inputs()[0].name
+        self.output_names = [o.name for o in self.session.get_outputs()]
 
-        # Filter by confidence
-        mask = predictions[..., 4] > self.conf_threshold
-        predictions = predictions[mask]
-
-        if len(predictions) == 0:
-            return []
-
-        # Get boxes and scores
-        boxes = predictions[:, :4]
-        scores = predictions[:, 4]
-
-        # Convert to corner format and scale to original image
-        boxes[:, 0] = boxes[:, 0] * original_shape[1]  # x1
-        boxes[:, 1] = boxes[:, 1] * original_shape[0]  # y1
-        boxes[:, 2] = boxes[:, 2] * original_shape[1]  # x2
-        boxes[:, 3] = boxes[:, 3] * original_shape[0]  # y2
-
-        # Apply NMS
-        indices = cv2.dnn.NMSBoxes(boxes, scores, self.conf_threshold, self.iou_threshold)
-
-        results = []
-        for i in indices:
-            box = boxes[i]
-            score = scores[i]
-            results.append((box.astype(int), score))
-
-        return results
+        # Detection parameters
+        self.conf_threshold = 0.35  # Confidence threshold for detection
+        self.iou_threshold = 0.45   # IOU threshold for NMS
+        self.class_idx = 0          # Index for hand class
 
     def detect(self, img):
+        """
+        Detect hands in the input image.
+
+        Args:
+            img (numpy.ndarray): Input image in BGR format
+
+        Returns:
+            list: List of tuples containing (box, confidence_score)
+                 where box is [x1, y1, x2, y2]
+        """
+        # Check input
+        if img is None or img.size == 0:
+            return []
+
         # Preprocess image
-        input_tensor = self.preprocess(img)
+        input_tensor, ratio, dwdh = self.preprocess(img)
 
         # Run inference
-        outputs = self.session.run(None, {'images': input_tensor})
+        try:
+            outputs = self.session.run(self.output_names, {self.input_name: input_tensor})
+        except Exception as e:
+            print(f"Inference error: {e}")
+            return []
 
         # Postprocess results
-        results = self.postprocess(outputs, img.shape)
+        results = self.postprocess(outputs, img.shape, ratio, dwdh)
         return results
 
-def main():
-    # Change directory to the current file directory
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    def preprocess(self, img):
+        """
+        Preprocess the input image for the model.
 
-    # Initialize detector
+        Args:
+            img (numpy.ndarray): Input image in BGR format
+
+        Returns:
+            tuple: (preprocessed_image, scale_ratio, (padding_dx, padding_dy))
+        """
+        # Make a copy to avoid modifying the original
+        img_copy = img.copy()
+
+        # Letterbox resize to maintain aspect ratio
+        img_resized, ratio, (dw, dh) = self.letterbox(img_copy)
+
+        # BGR to RGB and normalize
+        img_rgb = cv2.cvtColor(img_resized, cv2.COLOR_BGR2RGB)
+        img_norm = img_rgb.astype(np.float32) / 255.0
+
+        # Transpose from HWC to CHW format (height, width, channels -> channels, height, width)
+        img_transposed = img_norm.transpose((2, 0, 1))
+
+        # Add batch dimension
+        img_batch = np.expand_dims(img_transposed, axis=0)
+
+        return img_batch, ratio, (dw, dh)
+
+    def letterbox(self, im, new_shape=(640, 480), color=(114, 114, 114)):
+        """
+        Resize and pad image while maintaining aspect ratio.
+
+        Args:
+            im (numpy.ndarray): Input image
+            new_shape (tuple): Target size (width, height)
+            color (tuple): Padding color
+
+        Returns:
+            tuple: (resized_padded_image, scale_ratio, (padding_dx, padding_dy))
+        """
+        shape = im.shape[:2]  # Current shape [height, width]
+
+        # Calculate scale ratio (new / old)
+        r = min(new_shape[0] / shape[1], new_shape[1] / shape[0])
+
+        # Calculate new size while preserving aspect ratio
+        new_unpad = int(round(shape[1] * r)), int(round(shape[0] * r))
+
+        # Calculate padding
+        dw, dh = new_shape[0] - new_unpad[0], new_shape[1] - new_unpad[1]
+        dw /= 2
+        dh /= 2
+
+        # Resize image to new dimensions
+        if shape[::-1] != new_unpad:
+            im = cv2.resize(im, new_unpad, interpolation=cv2.INTER_LINEAR)
+
+        # Add padding
+        top, bottom = int(round(dh - 0.1)), int(round(dh + 0.1))
+        left, right = int(round(dw - 0.1)), int(round(dw + 0.1))
+        im = cv2.copyMakeBorder(im, top, bottom, left, right, cv2.BORDER_CONSTANT, value=color)
+
+        return im, r, (dw, dh)
+
+    def postprocess(self, outputs, original_shape, ratio, dwdh):
+        """
+        Process model outputs to get hand detection results.
+
+        Args:
+            outputs (list): Model output tensors
+            original_shape (tuple): Original image shape
+            ratio (float): Scale ratio from preprocessing
+            dwdh (tuple): Padding values (dx, dy)
+
+        Returns:
+            list: List of tuples containing (box, confidence_score)
+        """
+        # Get predictions from model output
+        preds = outputs[0].squeeze(0)
+
+        # First filter by objectness confidence
+        conf_mask = preds[:, 4] > self.conf_threshold
+        preds = preds[conf_mask]
+
+        if len(preds) == 0:
+            return []
+
+        # Then filter by class confidence (hand class)
+        class_scores = preds[:, 5 + self.class_idx]
+        class_mask = class_scores > self.conf_threshold
+        preds = preds[class_mask]
+
+        if len(preds) == 0:
+            return []
+
+        # Combine confidences: obj_conf * class_conf
+        scores = preds[:, 4] * preds[:, 5 + self.class_idx]
+
+        # Get bounding boxes (center_x, center_y, width, height)
+        boxes = preds[:, :4].copy()
+
+        # Convert from [cx, cy, w, h] to [x1, y1, x2, y2] format
+        boxes[:, 0] = boxes[:, 0] - boxes[:, 2] / 2  # x1 = cx - w/2
+        boxes[:, 1] = boxes[:, 1] - boxes[:, 3] / 2  # y1 = cy - h/2
+        boxes[:, 2] = boxes[:, 0] + boxes[:, 2]      # x2 = x1 + w
+        boxes[:, 3] = boxes[:, 1] + boxes[:, 3]      # y2 = y1 + h
+
+        # Remove letterboxing effects
+        boxes[:, [0, 2]] = (boxes[:, [0, 2]] - dwdh[0]) / ratio  # x coordinates
+        boxes[:, [1, 3]] = (boxes[:, [1, 3]] - dwdh[1]) / ratio  # y coordinates
+
+        # Clip boxes to image bounds
+        boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, original_shape[1])
+        boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, original_shape[0])
+
+        # Filter out small boxes
+        box_w = boxes[:, 2] - boxes[:, 0]
+        box_h = boxes[:, 3] - boxes[:, 1]
+        valid_mask = (box_w > 5) & (box_h > 5)
+        boxes = boxes[valid_mask]
+        scores = scores[valid_mask]
+
+        if len(boxes) == 0:
+            return []
+
+        # Prepare boxes for NMS
+        boxes_list = boxes.tolist()
+        scores_list = scores.tolist()
+
+        # Apply Non-Maximum Suppression
+        indices = cv2.dnn.NMSBoxes(boxes_list, scores_list, self.conf_threshold, self.iou_threshold)
+
+        # Prepare final results
+        results = []
+        if len(indices) > 0:
+            for i in indices:
+                if isinstance(i, list):  # Handle different OpenCV versions
+                    i = i[0]
+                box = boxes[i]
+                score = scores[i]
+                results.append((box.astype(int), score))
+
+        return results
+
+
+def main():
+    """
+    Main function for demonstration of hand detection.
+    """
+    # Change to the directory containing this file
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    os.chdir(script_dir)
+
+    # Initialize the hand detector
     detector = HandDetector()
 
-    # Open camera
-    cap = cv2.VideoCapture(1)  # Use camera device 1
+    # Open camera (device ID 1)
+    cap = cv2.VideoCapture(1)
+    if not cap.isOpened():
+        print("Error: Could not open camera. Trying device 0...")
+        cap = cv2.VideoCapture(0)
+        if not cap.isOpened():
+            print("Error: Could not open any camera.")
+            return
+
+    print("Press 'q' to quit")
 
     while True:
+        # Read frame from camera
         ret, frame = cap.read()
         if not ret:
+            print("Error: Failed to read frame from camera.")
             break
 
-        # Detect hands
+        # Detect hands in the frame
         detections = detector.detect(frame)
 
-        # Draw results
+        # Draw detection results
         for box, score in detections:
             x1, y1, x2, y2 = box
+
+            # Draw bounding box
             cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
-            cv2.putText(frame, f'Hand: {score:.2f}', (x1, y1 - 10),
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+
+            # Draw label with confidence score
+            label = f'Hand: {score:.2f}'
+            (label_width, label_height), _ = cv2.getTextSize(
+                label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2)
+
+            # Label background
+            cv2.rectangle(
+                frame,
+                (x1, y1 - label_height - 10),
+                (x1 + label_width, y1),
+                (0, 255, 0),
+                -1
+            )
+
+            # Text label
+            cv2.putText(
+                frame,
+                label,
+                (x1, y1 - 5),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (0, 0, 0),
+                2
+            )
 
         # Show result
         cv2.imshow('Hand Detection', frame)
@@ -96,8 +280,10 @@ def main():
         if cv2.waitKey(1) & 0xFF == ord('q'):
             break
 
+    # Clean up
     cap.release()
     cv2.destroyAllWindows()
+
 
 if __name__ == '__main__':
     main()
