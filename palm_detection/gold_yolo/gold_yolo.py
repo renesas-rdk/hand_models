@@ -20,7 +20,10 @@ class HandDetector:
         """
         self.input_size = (640, 480)  # width, height
 
-        # Load ONNX model
+        # Load ONNX model (medium, small, or nano)
+        #model_path = "gold_yolo_m_hand_0383_0.4756_1x3x480x640.onnx"
+        model_path = "gold_yolo_s_hand_0280_0.4246_1x3x480x640.onnx"
+        #model_path = "gold_yolo_n_hand_0303_0.4172_1x3x480x640.onnx"
         self.session = onnxruntime.InferenceSession(
             model_path,
             providers=['CUDAExecutionProvider', 'CPUExecutionProvider']
