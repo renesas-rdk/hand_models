@@ -223,30 +223,44 @@ def main():
     # Initialize the hand detector
     detector = HandDetector()
 
-    # Open camera (device ID 1)
-    cap = cv2.VideoCapture(1)
-    if not cap.isOpened():
-        print("Error: Could not open camera. Trying device 0...")
-        cap = cv2.VideoCapture(0)
-        if not cap.isOpened():
-            print("Error: Could not open any camera.")
+    import sys
+    # Check for mode argument
+    if len(sys.argv) > 1 and sys.argv[1] == 'image':
+        # Image mode - use default hand.jpg
+        image_path = 'hand_2.jpg'
+        if len(sys.argv) > 2:
+            image_path = sys.argv[2]
+
+        if not os.path.exists(image_path):
+            print(f"Error: Image file '{image_path}' not found.")
             return
 
-    print("Press 'q' to quit")
+        # Read image file
+        frame = cv2.imread(image_path)
+        if frame is None:
+            print(f"Error: Could not read image file '{image_path}'.")
+            return
 
-    while True:
-        # Read frame from camera
-        ret, frame = cap.read()
-        if not ret:
-            print("Error: Failed to read frame from camera.")
-            break
+        print(f"Processing image: {image_path}, shape: {frame.shape}")
 
-        # Detect hands in the frame
+        # Detect hands in the image
         detections = detector.detect(frame)
+        print(f"Detections found: {len(detections)}")
+
+        if len(detections) == 0:
+            # If no detections, try lowering the confidence threshold temporarily
+            original_conf = detector.conf_threshold
+            detector.conf_threshold = 0.1
+            print(f"No hands detected with threshold {original_conf}, trying with lower threshold {detector.conf_threshold}")
+            detections = detector.detect(frame)
+            print(f"Detections with lower threshold: {len(detections)}")
+            # Restore original threshold
+            detector.conf_threshold = original_conf
 
         # Draw detection results
-        for box, score in detections:
+        for i, (box, score) in enumerate(detections):
             x1, y1, x2, y2 = box
+            print(f"Detection #{i+1}: Box {box}, Score: {score:.4f}")
 
             # Draw bounding box
             cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
@@ -276,16 +290,94 @@ def main():
                 2
             )
 
+        # If no detections were found at all, add a text message to the image
+        if not detections:
+            cv2.putText(
+                frame,
+                "No hands detected",
+                (20, 30),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                (0, 0, 255),
+                2
+            )
+
+        # Save the result image for inspection
+        output_path = f"{os.path.splitext(image_path)[0]}_result.jpg"
+        cv2.imwrite(output_path, frame)
+        print(f"Result image saved to: {output_path}")
+
         # Show result
         cv2.imshow('Hand Detection', frame)
+        print("Press any key to exit")
+        cv2.waitKey(0)
+        cv2.destroyAllWindows()
 
-        # Exit on 'q' press
-        if cv2.waitKey(1) & 0xFF == ord('q'):
-            break
+    else:
+        # Camera mode (default)
+        # Open camera (device ID 1)
+        cap = cv2.VideoCapture(1)
+        if not cap.isOpened():
+            print("Error: Could not open camera. Trying device 0...")
+            cap = cv2.VideoCapture(0)
+            if not cap.isOpened():
+                print("Error: Could not open any camera.")
+                return
 
-    # Clean up
-    cap.release()
-    cv2.destroyAllWindows()
+        print("Press 'q' to quit")
+
+        while True:
+            # Read frame from camera
+            ret, frame = cap.read()
+            if not ret:
+                print("Error: Failed to read frame from camera.")
+                break
+
+            # Detect hands in the frame
+            detections = detector.detect(frame)
+
+            # Draw detection results
+            for box, score in detections:
+                x1, y1, x2, y2 = box
+
+                # Draw bounding box
+                cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+
+                # Draw label with confidence score
+                label = f'Hand: {score:.2f}'
+                (label_width, label_height), _ = cv2.getTextSize(
+                    label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2)
+
+                # Label background
+                cv2.rectangle(
+                    frame,
+                    (x1, y1 - label_height - 10),
+                    (x1 + label_width, y1),
+                    (0, 255, 0),
+                    -1
+                )
+
+                # Text label
+                cv2.putText(
+                    frame,
+                    label,
+                    (x1, y1 - 5),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5,
+                    (0, 0, 0),
+                    2
+                )
+
+            # Show result
+            cv2.imshow('Hand Detection', frame)
+
+            # Exit on 'q' press
+            if cv2.waitKey(1) & 0xFF == ord('q'):
+                break
+
+        # Clean up
+        cap.release()
+        cv2.destroyAllWindows()
 
 
 if __name__ == '__main__':
