@@ -227,7 +227,7 @@ def main():
     # Check for mode argument
     if len(sys.argv) > 1 and sys.argv[1] == 'image':
         # Image mode - use default hand.jpg
-        image_path = 'hand_2.jpg'
+        image_path = 'pure_hand.jpg'
         if len(sys.argv) > 2:
             image_path = sys.argv[2]
 
@@ -308,10 +308,10 @@ def main():
         print(f"Result image saved to: {output_path}")
 
         # Show result
-        cv2.imshow('Hand Detection', frame)
-        print("Press any key to exit")
-        cv2.waitKey(0)
-        cv2.destroyAllWindows()
+        #cv2.imshow('Hand Detection', frame)
+        #print("Press any key to exit")
+        #cv2.waitKey(0)
+        #cv2.destroyAllWindows()
 
     else:
         # Camera mode (default)
