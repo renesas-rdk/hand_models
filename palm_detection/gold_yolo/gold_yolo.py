@@ -144,6 +144,9 @@ class HandDetector:
         Returns:
             list: List of tuples containing (box, confidence_score)
         """
+        # Print raw value of outputs and keep the first 128 values
+        print(np.array2string(outputs[0].squeeze(0).flatten()[:128], precision=5, suppress_small=True))
+
         # Get predictions from model output
         preds = outputs[0].squeeze(0)
 
@@ -196,8 +199,9 @@ class HandDetector:
         boxes_list = boxes.tolist()
         scores_list = scores.tolist()
 
-        # Apply Non-Maximum Suppression
-        indices = cv2.dnn.NMSBoxes(boxes_list, scores_list, self.conf_threshold, self.iou_threshold)
+        # Apply custom Non-Maximum Suppression instead of OpenCV's NMSBoxes
+        #indices = cv2.dnn.NMSBoxes(boxes_list, scores_list, self.conf_threshold, self.iou_threshold)
+        indices = self.non_max_suppression(boxes_list, scores_list, self.iou_threshold)
 
         # Prepare final results
         results = []
@@ -210,6 +214,80 @@ class HandDetector:
                 results.append((box.astype(int), score))
 
         return results
+
+    def non_max_suppression(self, boxes, scores, iou_threshold):
+        """
+        Custom implementation of Non-Maximum Suppression
+
+        Args:
+            boxes (list): List of bounding boxes in [x1, y1, x2, y2] format
+            scores (list): List of confidence scores for each box
+            iou_threshold (float): IoU threshold for suppressing overlapping boxes
+
+        Returns:
+            list: Indices of boxes to keep after NMS
+        """
+        # If no boxes, return empty list
+        if not boxes:
+            return []
+
+        # Convert lists to numpy arrays if they aren't already
+        if isinstance(boxes, list):
+            boxes = np.array(boxes)
+        if isinstance(scores, list):
+            scores = np.array(scores)
+
+        # Get indices of boxes sorted by score (highest first)
+        sorted_indices = np.argsort(-scores)
+
+        # Calculate areas of all boxes
+        areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+
+        # Initialize list of picked indices
+        keep_indices = []
+
+        # Process boxes in order of confidence
+        while len(sorted_indices) > 0:
+            # Pick the box with highest score
+            current_index = sorted_indices[0]
+            keep_indices.append(current_index)
+
+            # If only one box left, we're done
+            if len(sorted_indices) == 1:
+                break
+
+            # Get coordinates of current box
+            x1 = max(boxes[current_index, 0], 0)
+            y1 = max(boxes[current_index, 1], 0)
+            x2 = min(boxes[current_index, 2], float('inf'))
+            y2 = min(boxes[current_index, 3], float('inf'))
+
+            # Remove the current index from sorted_indices
+            sorted_indices = sorted_indices[1:]
+
+            # Get coordinates of remaining boxes
+            remaining_x1 = np.maximum(boxes[sorted_indices, 0], x1)
+            remaining_y1 = np.maximum(boxes[sorted_indices, 1], y1)
+            remaining_x2 = np.minimum(boxes[sorted_indices, 2], x2)
+            remaining_y2 = np.minimum(boxes[sorted_indices, 3], y2)
+
+            # Calculate width and height of intersection
+            intersection_w = np.maximum(0, remaining_x2 - remaining_x1)
+            intersection_h = np.maximum(0, remaining_y2 - remaining_y1)
+
+            # Calculate intersection area
+            intersection_area = intersection_w * intersection_h
+
+            # Calculate IoU: intersection area / (area1 + area2 - intersection area)
+            remaining_areas = areas[sorted_indices]
+            current_area = areas[current_index]
+            iou = intersection_area / (remaining_areas + current_area - intersection_area)
+
+            # Keep boxes with IoU below threshold
+            keep_mask = iou <= iou_threshold
+            sorted_indices = sorted_indices[keep_mask]
+
+        return keep_indices
 
 
 def main():
