@@ -56,6 +56,15 @@ class HandDetector:
         # Preprocess image
         input_tensor, ratio, dwdh = self.preprocess(img)
 
+        # Print input tensor shape
+        print(f"Input tensor shape: {input_tensor.shape}")
+
+        # Check ratio and dwdh
+        print(f"Ratio: {ratio}, dwdh: {dwdh}")
+
+        # Print first 256 of input tensor
+        print(f"Input tensor data:\n{input_tensor.flatten()[:256]}")
+
         # Run inference
         try:
             outputs = self.session.run(self.output_names, {self.input_name: input_tensor})
@@ -200,8 +209,22 @@ class HandDetector:
         scores_list = scores.tolist()
 
         # Apply custom Non-Maximum Suppression instead of OpenCV's NMSBoxes
+        # No.1
         #indices = cv2.dnn.NMSBoxes(boxes_list, scores_list, self.conf_threshold, self.iou_threshold)
-        indices = self.non_max_suppression(boxes_list, scores_list, self.iou_threshold)
+
+        # No.2
+        # indices = self.non_max_suppression(boxes_list, scores_list, self.iou_threshold)
+
+        # No.3
+        # Convert boxes from [x1, y1, x2, y2] to [x, y, width, height] format for NMS
+        boxes_rect_format = []
+        for box in boxes_list:
+            x1, y1, x2, y2 = box
+            boxes_rect_format.append([x1, y1, x2-x1, y2-y1])  # [x, y, width, height]
+
+        # Apply custom Non-Maximum Suppression using the C++ style implementation
+        indices = self.non_maximum_suppression_cpp(boxes_rect_format, scores_list,
+                                                  self.iou_threshold, self.conf_threshold)
 
         # Prepare final results
         results = []
@@ -288,6 +311,113 @@ class HandDetector:
             sorted_indices = sorted_indices[keep_mask]
 
         return keep_indices
+
+    def non_maximum_suppression_cpp(self, boxes, scores, iou_threshold, score_threshold=0.0):
+        """
+        Non-Maximum Suppression implementation based on the C++ approach.
+        This version works with boxes in (x, y, width, height) format similar to OpenCV's Rect.
+
+        Args:
+            boxes (list): List of bounding boxes in [x, y, width, height] format
+            scores (list): List of confidence scores for each box
+            iou_threshold (float): IoU threshold for suppressing overlapping boxes
+            score_threshold (float): Minimum score threshold for considering a box
+
+        Returns:
+            list: Indices of boxes to keep after NMS
+        """
+        # Return empty result if no boxes
+        if not boxes:
+            return []
+
+        # Convert to numpy arrays if needed
+        if isinstance(boxes, list):
+            boxes = np.array(boxes)
+        if isinstance(scores, list):
+            scores = np.array(scores)
+
+        # Filter by score threshold and collect score-index pairs
+        score_index_pairs = []
+        for i in range(len(scores)):
+            if scores[i] >= score_threshold:
+                score_index_pairs.append((scores[i], i))
+
+        # Early return if no boxes pass the score threshold
+        if not score_index_pairs:
+            return []
+
+        # Early return if only one box passes the score threshold
+        if len(score_index_pairs) == 1:
+            return [score_index_pairs[0][1]]
+
+        # Sort by score in descending order
+        score_index_pairs.sort(key=lambda x: x[0], reverse=True)
+
+        # Pre-allocate memory for results
+        indices = []
+        indices_capacity = len(score_index_pairs) // 2
+        if indices_capacity > 0:
+            indices = [0] * 0  # Pre-allocate with capacity using list
+
+        # Apply NMS - only use is_suppressed for filtered boxes
+        is_suppressed = [False] * len(score_index_pairs)
+
+        for i in range(len(score_index_pairs)):
+            idx_i = score_index_pairs[i][1]
+
+            # Skip if already suppressed
+            if is_suppressed[i]:
+                continue
+
+            # Keep this box
+            indices.append(idx_i)
+
+            # Get box coordinates in (x, y, width, height) format
+            x_i = boxes[idx_i][0]
+            y_i = boxes[idx_i][1]
+            width_i = boxes[idx_i][2]
+            height_i = boxes[idx_i][3]
+
+            # Suppress boxes with lower scores that have high IoU with this box
+            for j in range(i + 1, len(score_index_pairs)):
+                # Skip if already suppressed
+                if is_suppressed[j]:
+                    continue
+
+                idx_j = score_index_pairs[j][1]
+
+                # Get box coordinates
+                x_j = boxes[idx_j][0]
+                y_j = boxes[idx_j][1]
+                width_j = boxes[idx_j][2]
+                height_j = boxes[idx_j][3]
+
+                # Quick rejection test - check if boxes are far apart
+                if (x_i > x_j + width_j or
+                    x_j > x_i + width_i or
+                    y_i > y_j + height_j or
+                    y_j > y_i + height_i):
+                    continue  # No overlap, skip IoU calculation
+
+                # Calculate intersection coordinates
+                x_left = max(x_i, x_j)
+                y_top = max(y_i, y_j)
+                x_right = min(x_i + width_i, x_j + width_j)
+                y_bottom = min(y_i + height_i, y_j + height_j)
+
+                # Calculate areas and intersection
+                intersection_area = max(0, x_right - x_left) * max(0, y_bottom - y_top)
+                area_i = width_i * height_i
+                area_j = width_j * height_j
+
+                # Calculate IoU: intersection area / (area1 + area2 - intersection area)
+                iou = intersection_area / float(area_i + area_j - intersection_area)
+
+                # Suppress if IoU is higher than threshold
+                if iou > iou_threshold:
+                    is_suppressed[j] = True
+
+        return indices
 
 
 def main():
