@@ -37,6 +37,10 @@ onnx_model_path = "hand_landmark_full.onnx"
 #onnx_model_path = "hand_landmark_lite.onnx"
 session = ort.InferenceSession(onnx_model_path, providers=['CPUExecutionProvider'])
 
+# Get model input and output names
+input_name = session.get_inputs()[0].name
+output_names = [output.name for output in session.get_outputs()]
+
 def detect_hand(frame):
     frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     results = hands.process(frame_rgb)
@@ -92,7 +96,7 @@ def preprocess(frame, bbox):
     input_data = np.expand_dims(input_data, axis=0)
     return input_data
 
-def draw_landmarks(frame, landmarks, bbox):
+def draw_landmarks(frame, landmarks, bbox, confidence=None, handedness=None):
     # Draw bounding box
     cv2.rectangle(frame, (bbox[0], bbox[1]), (bbox[2], bbox[3]), (0, 255, 0), 2)
 
@@ -141,6 +145,17 @@ def draw_landmarks(frame, landmarks, bbox):
         color = KEYPOINT_COLORS[idx % len(KEYPOINT_COLORS)]
         cv2.circle(frame, (x, y), 3, color, -1)
 
+    # Display confidence and handedness information if available
+    if confidence is not None:
+        conf_text = f"Confidence: {confidence:.2f}"
+        cv2.putText(frame, conf_text, (bbox[0], bbox[1] - 10),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+
+    if handedness is not None:
+        hand_text = f"Hand: {'Right' if handedness > 0.5 else 'Left'}"
+        cv2.putText(frame, hand_text, (bbox[0], bbox[1] - 30),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+
 def main():
     cap = cv2.VideoCapture(1)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
@@ -154,11 +169,17 @@ def main():
         bbox = detect_hand(frame)
         if bbox is not None:
             input_data = preprocess(frame, bbox)
-            outputs = session.run(None, {"input_1": input_data})
-            landmarks = outputs[0].flatten()
+            # Run inference with all outputs
+            outputs = session.run(output_names, {input_name: input_data})
 
-            if np.any(landmarks):
-                draw_landmarks(frame, landmarks, bbox)
+            # Extract the outputs
+            landmarks = outputs[0].flatten()  # Main hand landmarks [1, 63]
+            confidence = outputs[1].item()    # Confidence score [1, 1]
+            handedness = outputs[2].item()    # Handedness score [1, 1]
+            # world_landmarks = outputs[3].flatten()  # World landmarks or additional data [1, 63]
+
+            if np.any(landmarks) and confidence > 0.3:  # Only process if confidence is above threshold
+                draw_landmarks(frame, landmarks, bbox, confidence, handedness)
 
         cv2.imshow("Hand Landmark Detection", frame)
         if cv2.waitKey(1) & 0xFF == ord('q'):
