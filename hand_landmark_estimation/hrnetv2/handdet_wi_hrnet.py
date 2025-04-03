@@ -108,6 +108,12 @@ def preprocess_roi(frame, bbox):
     # Convert to model input format
     image = cv2.cvtColor(square_img, cv2.COLOR_BGR2RGB)
     image = image / 255.0
+
+    # Apply ImageNet normalization
+    mean = np.array([0.485, 0.456, 0.406]).reshape((1, 1, 3))
+    std = np.array([0.229, 0.224, 0.225]).reshape((1, 1, 3))
+    image = (image - mean) / std
+
     image = np.transpose(image, (2, 0, 1))
     image = np.expand_dims(image, axis=0).astype(np.float32)
 
