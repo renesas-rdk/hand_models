@@ -21,8 +21,8 @@ class HandDetector:
         self.input_size = (640, 480)  # width, height
 
         # Load ONNX model (medium, small, or nano)
-        #model_path = "gold_yolo_m_hand_0383_0.4756_1x3x480x640.onnx"
-        model_path = "gold_yolo_s_hand_0280_0.4246_1x3x480x640.onnx"
+        model_path = "gold_yolo_m_hand_0383_0.4756_1x3x480x640.onnx"
+        #model_path = "gold_yolo_s_hand_0280_0.4246_1x3x480x640.onnx"
         #model_path = "gold_yolo_n_hand_0303_0.4172_1x3x480x640.onnx"
         self.session = onnxruntime.InferenceSession(
             model_path,
@@ -57,13 +57,13 @@ class HandDetector:
         input_tensor, ratio, dwdh = self.preprocess(img)
 
         # Print input tensor shape
-        print(f"Input tensor shape: {input_tensor.shape}")
+        #print(f"Input tensor shape: {input_tensor.shape}")
 
         # Check ratio and dwdh
-        print(f"Ratio: {ratio}, dwdh: {dwdh}")
+        #print(f"Ratio: {ratio}, dwdh: {dwdh}")
 
         # Print first 256 of input tensor
-        print(f"Input tensor data:\n{input_tensor.flatten()[:256]}")
+        #print(f"Input tensor data:\n{input_tensor.flatten()[:256]}")
 
         # Run inference
         try:
@@ -154,7 +154,7 @@ class HandDetector:
             list: List of tuples containing (box, confidence_score)
         """
         # Print raw value of outputs and keep the first 128 values
-        print(np.array2string(outputs[0].squeeze(0).flatten()[:128], precision=5, suppress_small=True))
+        #print(np.array2string(outputs[0].squeeze(0).flatten()[:128], precision=5, suppress_small=True))
 
         # Get predictions from model output
         preds = outputs[0].squeeze(0)
