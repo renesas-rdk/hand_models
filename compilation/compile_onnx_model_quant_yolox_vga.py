@@ -46,8 +46,8 @@ from arg_parser import get_args
 
 
 PRODUCT= os.getenv("PRODUCT")
-if(PRODUCT != 'V2H'):
-    print("[Error] Environment variable (PRODUCT) is not V2H")
+if(PRODUCT != 'V2H' and PRODUCT != 'V2N'):
+    print("[Error] Environment variable (PRODUCT) is not V2H or V2N")
     print("        Please set environment variable(PRODUCT)")
     print("        to your product name.")
     print("        e.g. $export PRODUCT=V2H")
@@ -101,11 +101,9 @@ def create_random_input(inputs, model_vars, model_file):
 def pre_process_imagenet_pytorch(img, mean=[0.485, 0.456, 0.406], stdev=[0.229, 0.224, 0.225], dims=None, need_transpose=False):
     img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     img = Image.fromarray(img)
-    img = F.resize(img, 256, Image.BILINEAR)
-    img = F.center_crop(img, 224)
-    img = F.to_tensor(img)
-    std = stdev
-    img = F.normalize(img, mean, std, inplace=False)
+    img = F.resize(img, 640, Image.BILINEAR)
+    img = F.center_crop(img, 640)
+    img = F.pil_to_tensor(img)
     if not need_transpose:
         img = img.permute(1, 2, 0) # NHWC
     img = np.asarray(img, dtype='float32')
@@ -247,7 +245,12 @@ if __name__ == "__main__":
         elif byoc_output.dtype == "float16":
             byoc_output.flatten().astype(np.float16).tofile(
                 os.path.join(ref_result_output_dir, "ref_result_" + str(i) +"_fp16.bin"))
-
+        elif byoc_output.dtype == "int64":
+            byoc_output.flatten().astype(np.int64).tofile(
+                os.path.join(output_dir, "ref_result_" + str(i) + ".bin"))
+        else:
+            assert False, "Unsupport this data type" + byoc_output.dtype
+    
     # DrpAi translates onnx quantizer
     # 3.4 Run TVM backend with DRP-AI translator
     print("-------------------------------------------------")
@@ -275,8 +278,8 @@ if __name__ == "__main__":
     config = preruntime.Config()
 
     # 4.1.1. Define input data of preprocessing
-    config.shape_in     = [1, 480, 640, 3]
-    config.format_in    = drpai_param.FORMAT.BGR
+    config.shape_in     = [1, 640, 640, 2]
+    config.format_in    = drpai_param.FORMAT.YUYV_422
     config.order_in     = drpai_param.ORDER.HWC
     config.type_in      = drpai_param.TYPE.UINT8
 
@@ -290,11 +293,8 @@ if __name__ == "__main__":
 
     # 4.1.3. Define operators to be run.
     r = 255
-    cof_add = [-m*r for m in mean]
-    cof_mul = [1/(s*r) for s in stdev]
     config.ops = [
         op.Resize(model_shape_in[3], model_shape_in[2], op.Resize.BILINEAR),
-        op.Normalize(cof_add, cof_mul)
     ]
 
     # 4.2. Run DRP-AI Pre-processing Runtime

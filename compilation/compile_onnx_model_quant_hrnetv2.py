@@ -46,14 +46,40 @@ from arg_parser import get_args
 
 
 PRODUCT= os.getenv("PRODUCT")
-if(PRODUCT != 'V2H'):
-    print("[Error] Environment variable (PRODUCT) is not V2H")
+if(PRODUCT != 'V2H' and PRODUCT != 'V2N'):
+    print("[Error] Environment variable (PRODUCT) is not V2H or V2N")
     print("        Please set environment variable(PRODUCT)")
     print("        to your product name.")
     print("        e.g. $export PRODUCT=V2H")
     sys.exit(-1)
 
 
+# Input shape helper
+# Some ONNX only contain symbolic shapes for non-batch dimensions
+def get_standard_input_shape(network_name):
+    standard_input_shape = {
+        'fcn-resnet50-11.onnx': [1, 3, 520, 520],
+        'fcn-resnet101-11.onnx': [1, 3, 520, 520],
+    }
+    for k in standard_input_shape.keys():
+        if k in network_name:
+            return standard_input_shape[k]
+
+
+def get_input_shape(network_filename, inp_msg):
+    # we set the batch dimension to 1
+    batch_dim = 1
+
+    dim_info = MessageToDict(inp_msg).get("type").get("tensorType").get("shape").get("dim")
+    is_symbolic = False
+    for d in dim_info[1::]:
+        if "dimParam" in d:
+            is_symbolic = True
+            break
+    if is_symbolic:
+        return get_standard_input_shape(network_filename)
+    else:
+        return [batch_dim] + [int(d.get("dimValue")) for d in dim_info[1::]]
 
 
 def create_random_input(inputs, model_vars, model_file):
@@ -157,14 +183,9 @@ if __name__ == "__main__":
     rt_mod.set_input(**params)
 
 
-    # in the range of [0, 1]
+
     mean    = [0.485, 0.456, 0.406]
     stdev   = [0.229, 0.224, 0.225]
-
-    # https://github.com/open-mmlab/mmpose/blob/dev-1.x/configs/hand_2d_keypoint/topdown_heatmap/onehand10k/td-hm_hrnetv2-w18_8xb64-210e_onehand10k-256x256.py
-    # in the range of [0, 255]
-    #mean = [123.675, 116.28, 103.53]
-    #std  = [58.395, 57.12, 57.375]
 
 
     input_dir = opts["image_dir"]
@@ -204,6 +225,8 @@ if __name__ == "__main__":
     shape_dict, input_data = create_random_input(onnx_model.graph.input, model_vars, model_file)
 
     # 3.3.2 Run the backend compiler for x86 and generate reference output of int8.
+    ref_result_output_dir = os.path.join(opts["output_dir"],"interpreter_out")
+    os.makedirs(ref_result_output_dir, exist_ok=True)
     json, params, lib_path = mera.drp.build(mod, params, "x86", drp_config, output_dir, disable_concat= opts["disable_concat"], cpu_data_type=opts["cpu_data_type"])
     lib = runtime.load_module(lib_path)
     ctx = runtime.cpu()
@@ -211,6 +234,8 @@ if __name__ == "__main__":
     rt_mod.set_input(**params)
     for inp_idx in range(len(input_data)):
         rt_mod.set_input(inp_idx, input_data[inp_idx])
+        input_data[inp_idx].flatten().tofile(
+            os.path.join(ref_result_output_dir, "input_" + str(inp_idx) + ".bin"))
     rt_mod.run()
 
     # 3.3.3 Save to use as reference output.
@@ -218,11 +243,16 @@ if __name__ == "__main__":
         byoc_output = rt_mod.get_output(i).asnumpy()
         if byoc_output.dtype == "float32":
             byoc_output.flatten().astype(np.float32).tofile(
-                os.path.join(output_dir, "ref_result_" + str(i) + ".bin"))
+                os.path.join(ref_result_output_dir, "ref_result_" + str(i) + "_fp32.bin"))
         elif byoc_output.dtype == "float16":
             byoc_output.flatten().astype(np.float16).tofile(
-                os.path.join(output_dir, "ref_result_" + str(i) +".bin"))
-
+                os.path.join(ref_result_output_dir, "ref_result_" + str(i) +"_fp16.bin"))
+        elif byoc_output.dtype == "int64":
+            byoc_output.flatten().astype(np.int64).tofile(
+                os.path.join(output_dir, "ref_result_" + str(i) + ".bin"))
+        else:
+            assert False, "Unsupport this data type" + byoc_output.dtype
+    
     # DrpAi translates onnx quantizer
     # 3.4 Run TVM backend with DRP-AI translator
     print("-------------------------------------------------")
