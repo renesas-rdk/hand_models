@@ -13,3 +13,7 @@ Download and extract the following open-source datasets:
 ## Hands Dataset
 - **File**: Hands.zip
 - **Source**: Unknown
+
+## Rock Paper Scissor Dataset
+- **File**: rock-paper-scissors-14.zip
+- **Source**: https://universe.roboflow.com/roboflow-58fyf/rock-paper-scissors-sxsw/dataset/14

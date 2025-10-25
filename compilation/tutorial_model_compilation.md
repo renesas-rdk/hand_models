@@ -47,6 +47,21 @@ python3 compile_onnx_model_quant_gold_yolo_fhd_crop.py \
     -v 100
 ```
 
+### Rock Paper Scissor Model
+
+Yolov8 Rock Paper Scissor Dection model
+```bash
+python3 compile_onnx_model_quant_yolov8_fhd_crop.py \
+    $HAND_MODELS_DIR/palm_detection/yolov8/yolov8n_rps_cut.onnx \
+    -o yolov8_rps \
+    -t $SDK \
+    -d $TRANSLATOR \
+    -c $QUANTIZER \
+    -s 1,3,640,640 \
+    -v 100 \
+    --images $HAND_MODELS_DIR/dataset/scripts/selected_rps_hands
+```
+
 ### Hand Landmark Models
 
 #### MediaPipe Hand Landmark (Recommended)
