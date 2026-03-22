@@ -1,6 +1,6 @@
 #
-#  Original code (C) Copyright EdgeCortix, Inc. 2022
-#  Modified Portion (C) Copyright Renesas Electronics Corporation 2023
+#  Original code (C) Copyright EdgeCortix, Inc. 2025
+#  Modified Portion (C) Copyright Renesas Electronics Corporation 2025
 #
 #   *1 DRP-AI TVM is powered by EdgeCortix MERA(TM) Compiler Framework.
 #
@@ -24,21 +24,17 @@
 from drpai_preprocess import *
 import os
 import onnx
-import tvm
 import sys
 import numpy as np
 import shutil
 import pathlib
 import cv2
 from PIL import Image
-#import collections
-#import torch
 import torchvision.transforms.functional as F
 
-from tvm import relay, runtime
-from tvm.relay import mera
-from tvm.relay.mera import drp
-from tvm.contrib import graph_executor
+import mera2_ as mera2
+from mera2_ import runtime, graph_executor
+
 from google.protobuf.json_format import MessageToDict
 from optparse import OptionParser
 
@@ -72,11 +68,41 @@ def create_random_input(inputs, model_vars, model_file):
         inp_idx += 1
     return shape_dict, input_data
 
-def pre_process_imagenet_pytorch(img, mean=[0.0, 0.0, 0.0], stdev=[1.0, 1.0, 1.0], dims=None, need_transpose=False):
+def letterbox(
+    img,
+    new_shape=(640, 640),
+    color=(114, 114, 114),
+    auto=False,
+    scaleFill=False,
+    scaleup=True,
+):
+    shape = img.shape[:2]  # (h, w)
+    if isinstance(new_shape, int):
+        new_shape = (new_shape, new_shape)
+
+    r = min(new_shape[0] / shape[0], new_shape[1] / shape[1])
+    if not scaleup:
+        r = min(r, 1.0)
+
+    new_unpad = (int(round(shape[1] * r)), int(round(shape[0] * r)))
+    dw, dh = new_shape[1] - new_unpad[0], new_shape[0] - new_unpad[1]
+    dw /= 2
+    dh /= 2
+
+    if shape[::-1] != new_unpad:
+        img = cv2.resize(img, new_unpad, interpolation=cv2.INTER_LINEAR)
+
+    top, bottom = int(round(dh - 0.1)), int(round(dh + 0.1))
+    left, right = int(round(dw - 0.1)), int(round(dw + 0.1))
+    img = cv2.copyMakeBorder(
+        img, top, bottom, left, right, cv2.BORDER_CONSTANT, value=color
+    )
+
+    return img, r, (dw, dh)
+
+def pre_process_imagenet_pytorch(img, mean=[0.485, 0.456, 0.406], stdev=[0.229, 0.224, 0.225], dims=None, need_transpose=False):
     img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-    img = Image.fromarray(img)
-    img = F.resize(img, 640, Image.BILINEAR)
-    img = F.center_crop(img, 640)
+    img, _, _ = letterbox(img, new_shape=(640, 640))
     img = F.to_tensor(img)
     std = stdev
     img = F.normalize(img, mean, std, inplace=False)
@@ -108,8 +134,17 @@ if __name__ == "__main__":
         print("Calibration data record directory not specified: use .data and clear it now.")
         if os.path.exists(record_dir):
             shutil.rmtree(record_dir)
-
+    os.makedirs(record_dir, exist_ok=True)
     print("Calibration data record directory: ", record_dir)
+
+    print("Compiling ", model_file, ":")
+    print("  Cross-compilation toolchain: ", opts["toolchain_dir"])
+    print("  DRP-AI Quant Translator: ", opts["drp_compiler_dir"])
+    print("  DRP-AI Quant Translator Version: ", opts["drp_compiler_version"])
+    print("  DRP-AI Quant Converter: ", opts["quantization_tool"])
+    print("  DRP-AI Quant Option: ", opts["quantization_option"])
+    print("  Calibration data record directory: ", opts["record_dir"])
+    print("  Number input random frames: ", opts["num_frame"])
 
     # 2. Load onnx model and set input shape.
     # 2.1 Load onnx model
@@ -128,39 +163,81 @@ if __name__ == "__main__":
         if inp not in model_initializers:
             model_vars.append(inp)
 
+    # Get input info
     np.random.seed(41264126)
     shape_dict, input_data = create_random_input(onnx_model.graph.input, model_vars, model_file)
 
     # 3. Run DRP-AI TVM[*1] compiler
-    # 3.1 Run TVM Frontend
     print("-------------------------------------------------")
     print("   Run TVM frotend compiler ")
-    if opts["qat"]:
-        from tvm.relay.mera.drp.from_onnx_qat import QatType
-        qat_type = QatType.from_str(opts["qat_type"])
-        mod, params = mera.drp.from_onnx_qat(onnx_model, shape_dict, qat_type, opts["quantization_tool"])
-    else:
-        mod, params = relay.frontend.from_onnx(onnx_model, shape_dict)
+    if opts["qat"]: # Quantize Aware Traning model
+        qat_type = mera2.QatType.from_str(opts["qat_type"])
+        # 3.1 Run TVM Frontend
+        mod, params = mera2.from_onnx_qat(model_file, shape_dict, \
+                                          qat_type, \
+                                          opts["quantization_tool"], \
+                                          use_mera2=not opts["mera1_mode"])
+        # 3.2 Create calibration data(using random values.)
+        drp_config = {
+            "target": "Fp32DataRecorder",
+            "drp_compiler_version": opts["drp_compiler_version"],
+            "record_dir": record_dir,
+        }
 
-    # 3.2 Create calibration data(using random values.)
-    drp_config = {
-        "target": "Fp32DataRecorder",
-        "drp_compiler_version": opts["drp_compiler_version"],
-        "record_dir": record_dir,
-    }
+        # 3.2.2 Run the backend compiler for x86 and generate calibaration data.
+        json, params, lib_path = mera2.drp.build(mod, params, "x86", drp_config, \
+                                                output_dir=record_dir, \
+                                                disable_concat=False, \
+                                                cpu_data_type=opts["cpu_data_type"], \
+        )
+    else: # Float onnx model
+        try:
+            # 3.1 Run TVM Frontend
+            mod, params = mera2.from_onnx(model_file, shape_dict, \
+                                      is_quant=True, \
+                                      cpu_data_type=opts["cpu_data_type"], \
+                                      use_mera2=not opts["mera1_mode"])
+            # 3.2 Create calibration data(using random values.)
+            drp_config = {
+                "target": "Fp32DataRecorder",
+                "drp_compiler_version": opts["drp_compiler_version"],
+                "record_dir": record_dir,
+            }
 
-    # 3.2.2 Run the backend compiler for x86 and generate reference output.
-    json, params, lib_path = drp.build(mod, params, "x86", drp_config, output_dir="_out", disable_concat= opts["disable_concat"], cpu_data_type=opts["cpu_data_type"])
+            # 3.2.2 Run the backend compiler for x86 and generate calibaration data.
+            json, params, lib_path = mera2.drp.build(mod, params, "x86", drp_config, \
+                                                    output_dir=record_dir, \
+                                                    disable_concat=False, \
+                                                    cpu_data_type=opts["cpu_data_type"], \
+            )
+        except:
+            print("[INFO] Switch to mera1 mode")
+            opts["mera1_mode"] = True
+            mod, params = mera2.from_onnx(model_file, shape_dict, \
+                                      is_quant=True, \
+                                      cpu_data_type=opts["cpu_data_type"], \
+                                      use_mera2=not opts["mera1_mode"])
+            # 3.2.1 Create calibration data(using random values.)
+            drp_config = {
+                "target": "Fp32DataRecorder",
+                "drp_compiler_version": opts["drp_compiler_version"],
+                "record_dir": record_dir,
+            }
+
+            # 3.2.2 Run the backend compiler for x86 and generate calibaration data.
+            json, params, lib_path = mera2.drp.build(mod, params, "x86", drp_config, \
+                                                    output_dir=record_dir, \
+                                                    disable_concat=False, \
+                                                    cpu_data_type=opts["cpu_data_type"], \
+            )
+
     lib = runtime.load_module(lib_path)
     ctx = runtime.cpu()
     rt_mod = graph_executor.create(json, lib, ctx)
     rt_mod.set_input(**params)
 
-
-
-    mean    = [0.0, 0.0, 0.0]
-    stdev   = [1.0, 1.0, 1.0]
-
+    mean    = [0.0, 0.0, 0.0] # Normalization setting sample(Mean)
+    stdev   = [1, 1, 1] # Normalization setting sample(Standard deviation)
 
     input_dir = opts["image_dir"]
 
@@ -194,31 +271,39 @@ if __name__ == "__main__":
         "quantization_option": opts["quantization_option"],
         "calibration_data": record_dir
     }
-    output_dir="_out_quant"
-    os.makedirs(output_dir, exist_ok=True)
     shape_dict, input_data = create_random_input(onnx_model.graph.input, model_vars, model_file)
 
     # 3.3.2 Run the backend compiler for x86 and generate reference output of int8.
-    json, params, lib_path = mera.drp.build(mod, params, "x86", drp_config, output_dir, disable_concat= opts["disable_concat"], cpu_data_type=opts["cpu_data_type"])
+    host_arch = "x86"
+    json, params, lib_path = mera2.drp.build(mod, params, host_arch, drp_config, \
+                                             output_dir=output_dir, \
+                                            disable_concat=False, \
+                                            cpu_data_type=opts["cpu_data_type"], \
+                                            )
     lib = runtime.load_module(lib_path)
-    ctx = runtime.cpu()
     rt_mod = graph_executor.create(json, lib, ctx)
     rt_mod.set_input(**params)
     for inp_idx in range(len(input_data)):
         rt_mod.set_input(inp_idx, input_data[inp_idx])
+        # Save input data for interpreter mode
     rt_mod.run()
 
-    # 3.3.3 Save to use as reference output.
+    # 3.3.3 Save output data to use it as reference output.
     for i in range(rt_mod.get_num_outputs()):
-        byoc_output = rt_mod.get_output(i).asnumpy()
+        byoc_output = rt_mod.get_output(i)
+        if not isinstance(byoc_output, np.ndarray):
+            byoc_output = byoc_output.asnumpy()
         if byoc_output.dtype == "float32":
             byoc_output.flatten().astype(np.float32).tofile(
                 os.path.join(output_dir, "ref_result_" + str(i) + ".bin"))
         elif byoc_output.dtype == "float16":
             byoc_output.flatten().astype(np.float16).tofile(
-                os.path.join(output_dir, "ref_result_" + str(i) +".bin"))
+                os.path.join(output_dir, "ref_result_" + str(i) + ".bin"))
         elif byoc_output.dtype == "int64":
             byoc_output.flatten().astype(np.int64).tofile(
+                os.path.join(output_dir, "ref_result_" + str(i) + "_int64.bin"))
+        elif byoc_output.dtype == "int32":
+            byoc_output.flatten().astype(np.int32).tofile(
                 os.path.join(output_dir, "ref_result_" + str(i) + ".bin"))
         else:
             assert False, "Unsupport this data type" + byoc_output.dtype
@@ -239,7 +324,11 @@ if __name__ == "__main__":
         "calibration_data": record_dir
     }
     # 3.4.2 Run backend compiler with Quantizeer.
-    mera.drp.build(mod, params, "arm", drp_config_runtime, output_dir=opts["output_dir"], disable_concat = opts["disable_concat"], cpu_data_type=opts["cpu_data_type"])
+    json, params, lib_path = mera2.drp.build(mod, params, "arm", \
+                                             drp_config_runtime, output_dir, \
+                                             disable_concat=False, \
+                                             cpu_data_type=opts["cpu_data_type"], \
+                                             )
 
     print("[TVM compile finished]")
     print("   Please check {0} directory".format(opts["output_dir"]))
