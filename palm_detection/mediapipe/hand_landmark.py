@@ -12,10 +12,14 @@ Pipeline:
 
 Model I/O (hand_landmark_full.onnx — official MediaPipe, converted via tf2onnx):
     Input:     [1, 3, 224, 224]  NCHW, RGB, float32, [0.0, 1.0]
-    Output[0]: [1, 63]  21 landmarks x 3 (x, y, z)  — x,y in 224x224 pixel coords
+    Output[0]: [1, 63]  21 landmarks x 3 (x, y, z)  — x,y in 224x224 pixel coords,
+                         z is relative depth (no defined scale)
     Output[1]: [1, 1]   hand presence / confidence score
     Output[2]: [1, 1]   handedness  (>0.5 → Right, ≤0.5 → Left)
-    Output[3]: [1, 63]  world landmarks in meters (not used here)
+    Output[3]: [1, 63]  21 world landmarks x 3 (x, y, z) in meters,
+                         origin at hand center, camera-independent hand shape.
+                         x = right, y = down, z = toward camera.
+                         Visualized as depth-colored 3D inset (blue=near, red=far).
 
 Usage:
     python hand_landmark.py
@@ -253,6 +257,97 @@ def draw_hand_landmarks(frame, landmarks_px, confidence, handedness):
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
 
 
+# ── World landmark inset ──────────────────────────────────────────────────────
+# Orthographic projection (X, Y) of the metric 3D hand skeleton with depth
+# (Z) encoded as point color:  blue = near camera, red = far from camera.
+
+WORLD_INSET_SIZE = 200   # inset square side in pixels
+WORLD_INSET_MARGIN = 10  # margin from frame corner
+
+
+def _depth_color(z_norm):
+    """Map normalized depth [0, 1] to BGR color (blue=near, red=far)."""
+    # z_norm 0 = nearest (blue), 1 = farthest (red)
+    r = int(255 * z_norm)
+    b = int(255 * (1.0 - z_norm))
+    g = int(128 * (1.0 - abs(2 * z_norm - 1)))  # green peaks in the middle
+    return (b, g, r)
+
+
+def draw_world_landmarks(frame, raw_world, handedness):
+    """Draw a 3D world-landmark inset in the top-right corner of the frame.
+
+    Orthographic projection onto XY plane with Z color-coded.
+    Connections behind other parts appear in muted color, giving a
+    simple depth cue.
+
+    Args:
+        frame:       BGR image (modified in-place)
+        raw_world:   [1, 63] raw world landmarks from model output[3]
+        handedness:  handedness score (>0.5 = Right)
+    """
+    wl = raw_world.flatten().reshape(NUM_HAND_LANDMARKS, 3).astype(np.float64)
+    x, y, z = wl[:, 0], wl[:, 1], wl[:, 2]
+
+    # Normalize XY to fit inset with padding
+    pad = 20
+    draw_size = WORLD_INSET_SIZE - 2 * pad
+    xy_min = min(x.min(), y.min())
+    xy_max = max(x.max(), y.max())
+    span = xy_max - xy_min if xy_max > xy_min else 1e-6
+    px = ((x - xy_min) / span * draw_size + pad).astype(np.int32)
+    py = ((y - xy_min) / span * draw_size + pad).astype(np.int32)
+
+    # Normalize Z for color mapping (min = near = 0, max = far = 1)
+    z_min, z_max = z.min(), z.max()
+    z_span = z_max - z_min if z_max > z_min else 1e-6
+    z_norm = (z - z_min) / z_span
+
+    # Create inset image (dark background)
+    inset = np.full((WORLD_INSET_SIZE, WORLD_INSET_SIZE, 3), 30, dtype=np.uint8)
+
+    # Draw skeleton connections (draw back-to-front for proper layering)
+    conn_depths = []
+    for (i, j) in HAND_CONNECTIONS:
+        avg_z = (z_norm[i] + z_norm[j]) / 2.0
+        conn_depths.append((avg_z, i, j))
+    conn_depths.sort(reverse=True)  # farthest first
+
+    for avg_z, i, j in conn_depths:
+        color = _depth_color(avg_z)
+        cv2.line(inset, (px[i], py[i]), (px[j], py[j]), color, 1, cv2.LINE_AA)
+
+    # Draw keypoints back-to-front
+    draw_order = np.argsort(-z_norm)  # farthest first
+    for idx in draw_order:
+        color = _depth_color(z_norm[idx])
+        r = 4 if idx in (0, 4, 8, 12, 16, 20) else 3
+        cv2.circle(inset, (px[idx], py[idx]), r, color, -1, cv2.LINE_AA)
+        cv2.circle(inset, (px[idx], py[idx]), r, (0, 0, 0), 1, cv2.LINE_AA)
+
+    # Color bar legend: blue (near) ... red (far)
+    bar_y = WORLD_INSET_SIZE - 12
+    for bx in range(pad, pad + draw_size):
+        t = (bx - pad) / draw_size
+        cv2.line(inset, (bx, bar_y), (bx, bar_y + 6), _depth_color(t), 1)
+    cv2.putText(inset, "near", (pad, bar_y - 2),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.3, (255, 200, 100), 1)
+    cv2.putText(inset, "far", (pad + draw_size - 18, bar_y - 2),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.3, (100, 100, 255), 1)
+
+    # Title
+    hand_str = "R" if handedness > 0.5 else "L"
+    cv2.putText(inset, f"3D ({hand_str})", (pad, 14),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 200), 1)
+
+    # Place inset in top-right corner of frame
+    fh, fw = frame.shape[:2]
+    x0 = fw - WORLD_INSET_SIZE - WORLD_INSET_MARGIN
+    y0 = WORLD_INSET_MARGIN
+    if x0 >= 0 and y0 + WORLD_INSET_SIZE <= fh:
+        frame[y0:y0 + WORLD_INSET_SIZE, x0:x0 + WORLD_INSET_SIZE] = inset
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main():
@@ -338,6 +433,10 @@ def main():
                 # 2e. Visualize
                 draw_hand_landmarks(frame, landmarks_frame,
                                     presence, handedness)
+
+                # 2f. World landmark 3D inset (depth-colored)
+                raw_world = results[3]            # [1, 63] meters
+                draw_world_landmarks(frame, raw_world, handedness)
 
                 # Also draw the raw palm detection box for reference
                 orig_h, orig_w = frame.shape[:2]
