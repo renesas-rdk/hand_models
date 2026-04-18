@@ -1,3 +1,32 @@
+"""MediaPipe palm detection: palm_detection_full.onnx with onnxruntime.
+
+Pipeline:
+    1. Letterbox-resize camera frame to 192x192
+    2. Run palm_detection_full.onnx  (SSD-style single-shot detector)
+    3. Decode 2016 anchor-based detections: bounding boxes + 7 keypoints
+    4. Score filtering (sigmoid, threshold 0.5)
+    5. Weighted non-max suppression (IoU 0.3, score-weighted merge)
+    6. Compute oriented hand ROI (rotated rect from wrist→middle-finger vector)
+    7. Draw results
+
+Model I/O (palm_detection_full.onnx — official MediaPipe, raw without post-processing):
+    Input:     [1, 3, 192, 192]  NCHW, RGB, float32, [0.0, 1.0]
+    Output[0]: [1, 2016, 18]  regression — per-anchor [x, y, w, h, kp0..kp6]
+    Output[1]: [1, 2016, 1]   classification — raw logits (sigmoid → score)
+
+    reverse_output_order: true  →  raw layout is [x, y, w, h, ...]
+    apply_exponential_on_box_size: false
+    fixed_anchor_size: true  (w=h=1.0, point-anchors)
+    2016 anchors: strides [8,16,16,16], same-stride merging
+
+7 Palm Keypoints:
+    KP0=Wrist, KP1=Index MCP, KP2=Middle MCP, KP3=Ring MCP,
+    KP4=Pinky MCP, KP5=Thumb CMC, KP6=Thumb Tip
+
+Usage:
+    python palm_detection.py
+"""
+
 import os
 import math
 import cv2
@@ -236,7 +265,7 @@ def letterbox_to_original(x_norm, y_norm, pad_x, pad_y, scale, orig_w, orig_h):
 # MediaPipe computes a rotated rectangle from the palm detection to feed
 # the hand landmark model.  The rotation is derived from the wrist (KP0)
 # to middle-finger-MCP (KP2) vector, targeting π/2 (pointing up).
-# The rect is then scaled up (2.6×) and shifted (−0.5 along rotation axis)
+# The rect is then scaled up (2.6x) and shifted (-0.5 along rotation axis)
 # so that it covers the full hand including fingers.
 #
 # Reference: DetectionsToRectsCalculator + RectTransformationCalculator
