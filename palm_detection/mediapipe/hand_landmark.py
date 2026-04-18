@@ -348,6 +348,279 @@ def draw_world_landmarks(frame, raw_world, handedness):
         frame[y0:y0 + WORLD_INSET_SIZE, x0:x0 + WORLD_INSET_SIZE] = inset
 
 
+# ── Robot hand retargeting (6 DoF) ───────────────────────────────────────────
+# Computes 6 joint angles from the 21 world landmarks (Output[3]):
+#   1. Thumb yaw    — abduction / adduction at CMC (in the palm plane)
+#   2. Thumb pitch  — flexion / opposition at CMC (out of the palm plane)
+#   3-6. Index / Middle / Ring / Pinky — MCP flexion (out of the palm plane)
+#
+# Algorithm (analytic, vector-based; inspired by AnyTeleop / dex-retargeting,
+# DexPilot https://arxiv.org/abs/1910.03135, and the MANO hand convention):
+#
+#  1. Build a robust palm coordinate frame using SVD on the 5 palm landmarks
+#     {wrist, index-MCP, middle-MCP, ring-MCP, pinky-MCP}.  The palm normal is
+#     the smallest singular vector of the mean-centered palm points (best-fit
+#     plane), making it less noisy than a single cross-product.
+#  2. Orient the frame consistently:
+#        palm_z = palm normal, flipped so it points AWAY from the palm side
+#                 (toward the back of the hand)
+#        palm_x = wrist → middle-MCP, projected onto the palm plane
+#        palm_y = palm_z × palm_x   (toward the thumb for a right hand)
+#     For a left hand palm_y is flipped (MANO convention) so that the yaw
+#     sign is consistent across hands.
+#  3. For each retargeted DoF, express the relevant bone as a unit vector in
+#     the palm frame and extract:
+#        yaw   = atan2(py, px)    angle in the palm plane (abduction)
+#        pitch = -asin(pz)        angle out of the palm plane toward the
+#                                  palm side (flexion: positive = closing)
+#     - Thumb uses CMC → TIP (full thumb chain) for larger range
+#     - Fingers use MCP → PIP (proximal phalanx, the joint the robot drives)
+#  4. An exponential moving-average filter smooths the output for display.
+#
+# This is a lightweight analytic alternative to the optimization-based
+# VectorOptimizer / DexPilotOptimizer approaches in dex-retargeting; it is
+# well suited for low-DoF robot hands whose joints map 1:1 to human hand
+# abduction / flexion angles (e.g. Ability Hand, Inspire Hand, simple grippers).
+
+ROBOT_DOF_NAMES = ["Thumb Yaw", "Thumb Pitch",
+                   "Index", "Middle", "Ring", "Pinky"]
+ROBOT_BAR_COLORS = [
+    (0, 255, 255),   # thumb yaw   — yellow
+    (0, 200, 200),   # thumb pitch — dark yellow
+    (0, 255, 0),     # index  — green
+    (255, 255, 0),   # middle — cyan
+    (0, 165, 255),   # ring   — orange
+    (255, 0, 255),   # pinky  — magenta
+]
+
+# EMA smoothing factor for joint-angle display (0 = no smoothing, 1 = frozen)
+# alpha is the weight of the PREVIOUS value; lower = more responsive.
+ROBOT_EMA_ALPHA = 0.3
+_prev_joint_angles = {}
+
+
+def _palm_frame_from_world_landmarks(wl, handedness):
+    """Build a robust palm coordinate frame via SVD on the 5 palm landmarks.
+
+    Reference: dex-retargeting `estimate_frame_from_hand_points` and the
+    MANO convention (x: palm-forward, z: palm-normal).
+
+    Returns (palm_x, palm_y, palm_z) as unit row vectors, or None on
+    degenerate input.
+    """
+    palm_pts = wl[[0, 5, 9, 13, 17]]                     # wrist + 4 MCPs
+    centered = palm_pts - palm_pts.mean(axis=0, keepdims=True)
+    try:
+        _, _, vh = np.linalg.svd(centered, full_matrices=False)
+    except np.linalg.LinAlgError:
+        return None
+    palm_z = vh[2]                                        # smallest singular vec
+
+    # Ensure palm_z points toward the back of the hand (away from the palm).
+    # Heuristic hint: cross(wrist→index_MCP, wrist→pinky_MCP) points to the
+    # back of the hand for a right hand (reversed for a left hand).
+    hint = np.cross(wl[5] - wl[0], wl[17] - wl[0])
+    if handedness <= 0.5:
+        hint = -hint                                      # flip for left hand
+    if np.dot(palm_z, hint) < 0:
+        palm_z = -palm_z
+
+    # palm_x: wrist → middle-MCP, projected onto the palm plane and normalized
+    x_raw = wl[9] - wl[0]
+    palm_x = x_raw - np.dot(x_raw, palm_z) * palm_z
+    nx = np.linalg.norm(palm_x)
+    if nx < 1e-8:
+        return None
+    palm_x /= nx
+
+    palm_y = np.cross(palm_z, palm_x)                     # right-hand rule
+    # MANO convention: mirror palm_y for the left hand so yaw signs match
+    if handedness <= 0.5:
+        palm_y = -palm_y
+    return palm_x, palm_y, palm_z
+
+
+def _bone_yaw_pitch(bone_vec, palm_x, palm_y, palm_z):
+    """Express a bone in the palm frame and return (yaw_deg, pitch_deg).
+
+    yaw   — angle in the palm plane, measured from palm_x toward palm_y
+    pitch — angle out of the palm plane, positive when the bone bends
+            toward the palm side (i.e. the -palm_z direction)
+    """
+    n = np.linalg.norm(bone_vec)
+    if n < 1e-8:
+        return 0.0, 0.0
+    u = bone_vec / n
+    px = float(np.dot(u, palm_x))
+    py = float(np.dot(u, palm_y))
+    pz = float(np.dot(u, palm_z))
+    yaw = math.degrees(math.atan2(py, px))
+    pitch = math.degrees(math.asin(max(-1.0, min(1.0, -pz))))
+    return yaw, pitch
+
+
+def _joint_flex_angle(v_parent, v_child):
+    """Unsigned flexion angle at a joint (0° = extended, 90° = fully flexed).
+
+    Computes the angle between the parent bone's outward direction and the
+    child bone's outward direction.  Sign-independent, does NOT require a
+    palm frame, so it is robust to any palm-normal orientation error.
+
+        extended:  v_parent ∥ v_child            -> 0°
+        90° flex:  v_parent ⟂ v_child            -> 90°
+    """
+    n1 = np.linalg.norm(v_parent)
+    n2 = np.linalg.norm(v_child)
+    if n1 < 1e-8 or n2 < 1e-8:
+        return 0.0
+    cos_a = np.clip(np.dot(v_parent, v_child) / (n1 * n2), -1.0, 1.0)
+    return float(math.degrees(math.acos(cos_a)))
+
+
+def retarget_to_robot(raw_world, handedness):
+    """Compute 6-DoF robot-hand joint angles from world landmarks.
+
+    All angles in degrees.  Interpretation:
+        Thumb Yaw   : +  abducted toward palm_y (thumb side),  - adducted
+        Thumb Pitch : +  opposed / flexed toward the palm,     - extended
+        Finger MCP  : +  flexed toward the palm (grip),         0 extended
+
+    Args:
+        raw_world:   [1, 63] world landmarks from model output[3] (meters)
+        handedness:  handedness score (>0.5 = Right)
+    Returns:
+        dict with keys matching ROBOT_DOF_NAMES, values in degrees.
+    """
+    global _prev_joint_angles
+
+    wl = raw_world.flatten().reshape(NUM_HAND_LANDMARKS, 3).astype(np.float64)
+
+    frame = _palm_frame_from_world_landmarks(wl, handedness)
+    if frame is None:
+        return {n: 0.0 for n in ROBOT_DOF_NAMES}
+    palm_x, palm_y, palm_z = frame
+
+    # ── Thumb CMC yaw: bone = CMC (1) → TIP (4) ──
+    # Full thumb direction in the palm plane gives a stable abduction axis.
+    thumb_yaw, _ = _bone_yaw_pitch(
+        wl[4] - wl[1], palm_x, palm_y, palm_z)
+
+    # ── Thumb pitch (opposition): bone = MCP (2) → TIP (4) ──
+    # The DISTAL thumb segments rotate much further out of the palm plane
+    # during opposition than the full CMC→TIP vector, so using MCP→TIP
+    # yields a far wider pitch signal for the bar gauge.
+    _, thumb_pitch = _bone_yaw_pitch(
+        wl[4] - wl[2], palm_x, palm_y, palm_z)
+
+    # ── Finger MCP flexion ──
+    # Use the sign-independent angle between the metacarpal (wrist→MCP) and
+    # the proximal phalanx (MCP→PIP).  0° = extended (bones collinear),
+    # ~90° = fist.  This avoids any dependence on the palm_z sign and gives
+    # the full anatomical range without clamping.
+    index_flex  = _joint_flex_angle(wl[5]  - wl[0], wl[6]  - wl[5])
+    middle_flex = _joint_flex_angle(wl[9]  - wl[0], wl[10] - wl[9])
+    ring_flex   = _joint_flex_angle(wl[13] - wl[0], wl[14] - wl[13])
+    pinky_flex  = _joint_flex_angle(wl[17] - wl[0], wl[18] - wl[17])
+
+    raw = {
+        "Thumb Yaw":   thumb_yaw,
+        "Thumb Pitch": thumb_pitch,
+        "Index":       index_flex,
+        "Middle":      middle_flex,
+        "Ring":        ring_flex,
+        "Pinky":       pinky_flex,
+    }
+
+    # Exponential moving-average filter for stable display
+    # (dex-retargeting uses a similar LPFilter with alpha=0.1 by default).
+    if not _prev_joint_angles:
+        _prev_joint_angles = dict(raw)
+    smoothed = {}
+    for k, v in raw.items():
+        prev = _prev_joint_angles.get(k, v)
+        smoothed[k] = ROBOT_EMA_ALPHA * prev + (1.0 - ROBOT_EMA_ALPHA) * v
+    _prev_joint_angles = smoothed
+    return smoothed
+
+
+ROBOT_PANEL_W = 180
+ROBOT_PANEL_H = 130
+
+
+def draw_robot_joint_angles(frame, joint_angles, handedness):
+    """Draw a compact panel in the bottom-right showing 6 DoF bar gauges.
+
+    Each bar spans 0-90 for flexion (index/middle/ring/pinky)
+    and -90..+90 for thumb yaw/pitch.
+
+    Args:
+        frame:        BGR image (modified in-place)
+        joint_angles: dict from retarget_to_robot()
+        handedness:   handedness score
+    """
+    fh, fw = frame.shape[:2]
+    x0 = fw - ROBOT_PANEL_W - WORLD_INSET_MARGIN
+    y0 = fh - ROBOT_PANEL_H - WORLD_INSET_MARGIN
+    if x0 < 0 or y0 < 0:
+        return
+
+    # Semi-transparent dark background
+    overlay = frame.copy()
+    cv2.rectangle(overlay, (x0, y0), (x0 + ROBOT_PANEL_W, y0 + ROBOT_PANEL_H),
+                  (30, 30, 30), -1)
+    cv2.addWeighted(overlay, 0.7, frame, 0.3, 0, frame)
+
+    # Title
+    hand_str = "R" if handedness > 0.5 else "L"
+    cv2.putText(frame, f"6-DoF ({hand_str})", (x0 + 5, y0 + 14),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 200), 1)
+
+    bar_x = x0 + 75      # bar start x
+    bar_w = 90            # max bar width in pixels
+    row_h = 17            # row height
+
+    for i, name in enumerate(ROBOT_DOF_NAMES):
+        ry = y0 + 24 + i * row_h
+        angle = joint_angles.get(name, 0.0)
+        color = ROBOT_BAR_COLORS[i]
+
+        # Label
+        cv2.putText(frame, name, (x0 + 4, ry + 10),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.32, color, 1)
+
+        if i < 2:
+            # Thumb yaw/pitch: -90..+90, draw centered bar
+            mid_x = bar_x + bar_w // 2
+            # bar background
+            cv2.rectangle(frame, (bar_x, ry + 2), (bar_x + bar_w, ry + 12),
+                          (60, 60, 60), -1)
+            # center line
+            cv2.line(frame, (mid_x, ry + 2), (mid_x, ry + 12), (120, 120, 120), 1)
+            # filled portion
+            fill_w = int(angle / 90.0 * (bar_w // 2))
+            fill_w = max(-bar_w // 2, min(fill_w, bar_w // 2))
+            if fill_w >= 0:
+                cv2.rectangle(frame, (mid_x, ry + 3),
+                              (mid_x + fill_w, ry + 11), color, -1)
+            else:
+                cv2.rectangle(frame, (mid_x + fill_w, ry + 3),
+                              (mid_x, ry + 11), color, -1)
+            # value
+            cv2.putText(frame, f"{angle:+.0f}", (bar_x + bar_w + 2, ry + 11),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.28, (180, 180, 180), 1)
+        else:
+            # Flexion: 0..90, draw left-aligned bar
+            cv2.rectangle(frame, (bar_x, ry + 2), (bar_x + bar_w, ry + 12),
+                          (60, 60, 60), -1)
+            fill_w = int(angle / 90.0 * bar_w)
+            fill_w = max(0, min(fill_w, bar_w))
+            if fill_w > 0:
+                cv2.rectangle(frame, (bar_x, ry + 3),
+                              (bar_x + fill_w, ry + 11), color, -1)
+            cv2.putText(frame, f"{angle:.0f}", (bar_x + bar_w + 2, ry + 11),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.28, (180, 180, 180), 1)
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main():
@@ -437,6 +710,10 @@ def main():
                 # 2f. World landmark 3D inset (depth-colored)
                 raw_world = results[3]            # [1, 63] meters
                 draw_world_landmarks(frame, raw_world, handedness)
+
+                # 2g. Retarget to 6-DoF robot hand
+                joint_angles = retarget_to_robot(raw_world, handedness)
+                draw_robot_joint_angles(frame, joint_angles, handedness)
 
                 # Also draw the raw palm detection box for reference
                 orig_h, orig_w = frame.shape[:2]
