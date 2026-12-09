@@ -4,7 +4,8 @@ This documentation provides instructions for training the YOLOv8 detection model
 
 ## Installation Requirements
 - Python package for ultralytics
-- [DRP-AI TVM environment for RZ/V2H](https://github.com/renesas-rz/rzv_drp-ai_tvm/blob/main/setup/SetupV2H.md)
+- [RUHMI MPU DRP-AI3 environment](https://github.com/renesas/ruhmi-mpu-drp-ai3/blob/main/setup/README.md)
+  (in the RZ/V2H RDK Docker container: `ruhmi-translator-setup`, then `source ruhmi-env`)
 
 For dataset preparation, refer to the below and download as **YOLOv8 format**:
 
@@ -42,9 +43,10 @@ Result will be located at: `<workspace-directory>/runs/detect/trainX/weights/bes
 Since some parts of the post-processing phase of YOLOv8 model cannot be handled by the DRP-AI hardware, we need to remove certain steps to ensure it can run on the DRP-AI hardware.
 
 Please follow this documentation to learn how to export the model to ONNX format and cut the model:
-- [How to convert yolov8 onnx models V2H.md](https://github.com/renesas-rz/rzv_drp-ai_tvm/blob/main/docs/model_list/how_to_convert/How_to_convert_yolov8_onnx_models_V2H.md)
+- [How to convert yolov8 onnx models](https://github.com/renesas/ruhmi-mpu-drp-ai3/blob/main/docs/model_list/how_to_convert/How_to_convert_yolov8_onnx_models.md)
 
 ## Compile the model
-After completing the `Export and cut the model` above, you should receive the `yolov8_cut.onnx` file in your workspace.
+After completing the `Export and cut the model` above, you should receive the `yolov8n_cut.onnx` file in your workspace.
 
-Please rename it to `yolov8n_rps_cut.onnx` for better understanding.
+Rename it to `yolov8n_rps_cut.onnx` and compile it as described in
+[Rock Paper Scissors Detection](../compilation/tutorial_model_compilation.md#rock-paper-scissors-detection).

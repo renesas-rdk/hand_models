@@ -4,7 +4,7 @@ import random
 from collections import defaultdict
 
 # --- Config ---
-base_dir = "/drp-ai_tvm/data/yolov8_train/rock-paper-scissors-14/train"  # update to your path
+base_dir = "/path/to/rock-paper-scissors-14/train"  # update to your path
 labels_dir = os.path.join(base_dir, "labels")
 images_dir = os.path.join(base_dir, "images")
 output_dir = os.path.join(base_dir, "calibration_data")

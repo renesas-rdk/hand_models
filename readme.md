@@ -8,6 +8,12 @@ This repository contains tools and instructions for converting hand detection an
 - ONNX conversion for optimized inference
 - Support for various model architectures
 
+## Compiling the Models for the RZ/V2H DRP-AI
+The models are compiled for the DRP-AI with RUHMI MPU DRP-AI3. See:
+- [compilation/tutorial_model_compilation.md](compilation/tutorial_model_compilation.md): compilation commands and supported models
+- [docs/train_and_convert_yolov8_model.md](docs/train_and_convert_yolov8_model.md): train and convert the YOLOv8 rock paper scissors model
+- [docs/convert_mediapipe_model.md](docs/convert_mediapipe_model.md): convert the MediaPipe models to ONNX
+
 ## Installation Requirements
 - MMPose
 - MMDeploy
