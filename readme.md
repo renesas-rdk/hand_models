@@ -1,69 +1,52 @@
 # Hand Detection and Pose Estimation Models
 
-This repository contains tools and instructions for converting hand detection and pose estimation models from MMPose to ONNX format for use in hand tracking applications.
+This repository contains the hand detection and hand landmark models that the
+RZ/V2H RDK hand applications use, as ONNX files, together with the scripts to
+compile them for the DRP-AI with
+[RUHMI MPU DRP-AI3](https://github.com/renesas/ruhmi-mpu-drp-ai3) and the
+calibration images.
 
-## Overview
-- Hand detection models for bounding box detection
-- Hand pose estimation models for keypoint detection
-- ONNX conversion for optimized inference
-- Support for various model architectures
+> **Note:** The models were compiled with DRP-AI TVM in earlier versions of
+> this repository. RUHMI MPU DRP-AI3 replaces it.
+
+## Repository Contents
+
+| Directory | Contents |
+|---|---|
+| `palm_detection/` | Hand detection ONNX models (YOLOX, YOLOv8n rock paper scissors, MediaPipe palm detection, Gold-YOLO, RTMDet nano) |
+| `hand_landmark_estimation/` | Hand landmark ONNX models (MediaPipe hand landmark, HRNetV2, RTMPose) |
+| `compilation/` | RUHMI MPU DRP-AI3 compile scripts and the compilation tutorial |
+| `dataset/` | Dataset sources ([dataset/readme.md](dataset/readme.md)), calibration images, and image selection scripts |
+| `docs/` | Model training, conversion, and optimization notes |
 
 ## Compiling the Models for the RZ/V2H DRP-AI
-The models are compiled for the DRP-AI with RUHMI MPU DRP-AI3. See:
-- [compilation/tutorial_model_compilation.md](compilation/tutorial_model_compilation.md): compilation commands and supported models
-- [docs/train_and_convert_yolov8_model.md](docs/train_and_convert_yolov8_model.md): train and convert the YOLOv8 rock paper scissors model
-- [docs/convert_mediapipe_model.md](docs/convert_mediapipe_model.md): convert the MediaPipe models to ONNX
 
-## Installation Requirements
-- MMPose
-- MMDeploy
-- ONNX Runtime
-- OpenCV
+Follow [compilation/tutorial_model_compilation.md](compilation/tutorial_model_compilation.md).
+It lists the models that RUHMI MPU DRP-AI3 can compile, and covers the setup,
+the calibration images, the commands for each model, and how to use the
+compiled models in the ROS 2 packages. Not every ONNX model in this repository
+can be compiled: Gold-YOLO, RTMPose, MediaPipe palm detection, and RTMDet nano
+are kept as ONNX references only.
 
-For dataset preparation, refer to:
-- [COCO-WholeBody](https://github.com/jin-s13/COCO-WholeBody/tree/master)
-- [FreiHand](https://lmb.informatik.uni-freiburg.de/resources/datasets/FreihandDataset.en.html)
-- [OneHand10K](https://www.yangangwang.com/papers/WANG-MCC-2018-10.html)
+Other documents:
 
-## Model Overview
+- [docs/train_and_convert_yolov8_model.md](docs/train_and_convert_yolov8_model.md): train the YOLOv8n rock paper scissors model and cut it for the DRP-AI
+- [docs/convert_mediapipe_model.md](docs/convert_mediapipe_model.md): convert the MediaPipe models from TFLite to ONNX
+- [docs/model_optimization_guide.md](docs/model_optimization_guide.md): simplify the ONNX models
 
-### Hand Detection Models
+## Converting MMPose Models to ONNX (Reference)
 
-1. **RTMDet-Nano**
-   - Lightweight and fast
-   - Lower accuracy but good for real-time applications
-   - Input size: 320x320
-   - Model size: ~2MB
+The following commands convert MMPose and MMDetection models to ONNX with
+MMDeploy. They are kept for reference: of these models, only RTMDet nano and
+RTMPose are in this repository, and RUHMI MPU DRP-AI3 cannot compile them. The
+other models (Cascade R-CNN, ResNet, HRNet, Hourglass) are not tested with
+RUHMI MPU DRP-AI3. The HRNetV2 model in this repository is
+`hand_landmark_estimation/hrnetv2/hrnetv2_onehand10k.onnx`.
 
-2. **Cascade R-CNN**
-   - High accuracy
-   - Larger model size
-   - Better for high-precision requirements
-   - Model size: >200MB
-
-### Hand Pose Estimation Models
-
-1. **RTMPose SimCC**
-   - Latest architecture
-   - Good balance of speed and accuracy
-   - Recommended for most use cases
-
-2. **ResNet Models**
-   - Fast inference
-   - Lower accuracy
-   - Good for resource-constrained environments
-
-3. **HRNet Models**
-   - High accuracy
-   - More computational resources required
-   - Best for accuracy-critical applications
-
-4. **Hourglass Model**
-   - Balanced performance
-   - Good feature extraction
-   - Moderate resource requirements
-
-## Model Conversion
+Requirements: MMPose, MMDeploy, ONNX Runtime, and OpenCV. For the datasets,
+see [COCO-WholeBody](https://github.com/jin-s13/COCO-WholeBody/tree/master),
+[FreiHand](https://lmb.informatik.uni-freiburg.de/resources/datasets/FreihandDataset.en.html),
+and [OneHand10K](https://www.yangangwang.com/papers/WANG-MCC-2018-10.html).
 
 ### Converting Hand Detection Models
 
@@ -175,7 +158,7 @@ python ../mmdeploy/tools/deploy.py \
     --dump-info
 ```
 
-## Usage
+### Output
 
 After conversion, the ONNX models will be saved in the `onnx_models` directory. Each model includes:
 - `.onnx` file: The converted model

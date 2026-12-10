@@ -26,9 +26,10 @@ for operators that the DRP-AI Translator does not support.
 
 ## Prerequisites
 
-Set up RUHMI MPU DRP-AI3, as described in the RZ/V2H RDK documentation
-(Renesas RDK Docker container, `ruhmi-translator-setup`), and load its
-environment in your shell:
+Set up RUHMI MPU DRP-AI3 in the RZ/V2H RDK Docker container, as described in
+the "Set Up RUHMI MPU DRP-AI3" page of the DRP-AI chapter of the RZ/V2H RDK
+documentation (create the container, install the DRP-AI Translator with
+`ruhmi-translator-setup`), and load its environment in your shell:
 
 ```bash
 source ruhmi-env
@@ -123,7 +124,8 @@ cd $REPO_ROOT/tutorials
 
 ## DexHand Demo Models (FHD Crop)
 
-Run the commands in `$REPO_ROOT/tutorials`.
+These are the models that the RZ/V2H RDK ROS 2 packages use. Run the commands
+in `$REPO_ROOT/tutorials`.
 
 ### Palm Detection
 
@@ -243,14 +245,32 @@ SPARSE_ENABLE=false python3 compile_onnx_model_quant_mp_handlandmark.py \
 Each output directory holds the DRP-AI object files (`drp_desc.bin`,
 `drp_config.mem`, `drp_param.bin`, `aimac_*.bin`, `weight.bin`, ...), the
 memory map `addr_map.txt`, and the pre-processing object files in
-`preprocess/`. Copy the whole directory to the board, or only the files that
-the runtime reads: in the top level `addr_map.txt`, `data_in_list.txt`,
-`data_out_list.txt`, `drp_param_info.txt`, `prepost_auto.yaml` and the `.bin`
-/ `.mem` files; in `preprocess/` `addr_map.txt`, `drp_param_info.txt` and the
-`.bin` / `.mem` files. `addr_map.yaml`, `drp_lib_info.txt`, `drp_param.txt`,
-`<model>_addr_map.txt`, `preprocess/preprocess.yaml` and the reports are not
-needed. The applications load
-it with `DrpAiRuntimeWrapper` (`$REPO_ROOT/apps/DrpAiRuntimeWrapper.h`).
+`preprocess/`. The applications load the directory with `DrpAiRuntimeWrapper`
+(`$REPO_ROOT/apps/DrpAiRuntimeWrapper.h`).
+
+Copy the whole directory to the board, or only the files that the runtime
+reads:
+
+- Top level: `addr_map.txt`, `data_in_list.txt`, `data_out_list.txt`,
+  `drp_param_info.txt`, `prepost_auto.yaml`, and the `.bin` and `.mem` files.
+- `preprocess/`: `addr_map.txt`, `drp_param_info.txt`, and the `.bin` and
+  `.mem` files.
+
+`addr_map.yaml`, `drp_lib_info.txt`, `drp_param.txt`, `<model>_addr_map.txt`,
+`preprocess/preprocess.yaml`, and the reports are not needed at run time.
+
+## Using the Models in the ROS 2 Packages
+
+The ROS 2 packages load the
+models from `config/models/<model folder>`. To replace a model, copy the
+runtime files of the output directory to the model folder, keeping its name:
+
+| Output directory | Package | Model folder |
+|---|---|---|
+| `yolox_hand_fhd_crop` | `rzv_object_detection`, `rzv_pose_estimation` | `yolox_hand` |
+| `yolov8_rps` | `rzv_object_detection` | `yolov8n_rps` |
+| `mp_handlandmark_fhd_crop` | `rzv_pose_estimation` | `mediapipe_hand_landmark` |
+| `hrnetv2_hands_fhd_crop` | `rzv_pose_estimation` | `hrnetv2_hand_landmark` |
 
 ## Changes from DRP-AI TVM
 
